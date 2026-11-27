@@ -1,0 +1,2 @@
+track = "Developer Workflow"
+pitch = "RedToGreen: a CI-failure first responder that reruns, classifies and bisects red builds in a sandbox, then opens a safe PR or escalates."
