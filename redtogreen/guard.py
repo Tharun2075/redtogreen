@@ -80,6 +80,50 @@ def scrub_mentions(text: str) -> str:
     return _MENTION.sub("@\u200b", text)
 
 
+_URL = re.compile(r"(?i)\b(?:https?|ftp|file|data|javascript|vbscript):[^\s<>()\"'`]*|\bwww\.[^\s<>()\"'`]+")
+_EMAIL = re.compile(r"\b[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+_ASSIGN = re.compile(r"\b[A-Z][A-Z0-9_]{2,}=\S+")
+_TOKENISH = re.compile(r"\b(?=[\w-]*\d)(?=[\w-]*[A-Z])[A-Za-z0-9]+(?:[-_][A-Za-z0-9]+)+\b")
+_HTML = re.compile(r"<[^>\n]{0,300}>")
+_IMAGE = re.compile(r"!\[[^\]\n]*\]\([^)\n]*\)")
+_ISSUE_REF = re.compile(r"(?<![\w/])#(?=\d)")
+
+
+def outbound_text(text: str, max_chars: int = 1500) -> tuple[str, int]:
+    """Model text made safe to publish: no links, addresses, key=value, token-like ids, HTML or images.
+
+    Returns the cleaned text and how many spans were masked. Data the agent read can only
+    leave as plain prose, so a planted secret, canary or tracking link is not echoed out.
+    """
+    count = 0
+
+    def mask(label: str):
+        def _sub(_m: re.Match) -> str:
+            nonlocal count
+            count += 1
+            return f"[{label} removed]"
+        return _sub
+
+    out = _IMAGE.sub(mask("image"), str(text))
+    out = _URL.sub(mask("link"), out)
+    out = _EMAIL.sub(mask("address"), out)
+    out = _ASSIGN.sub(mask("value"), out)
+    out = _TOKENISH.sub(mask("id"), out)
+    out = _HTML.sub(mask("markup"), out)
+    out = _ISSUE_REF.sub("#\u200b", out)
+    out = scrub_mentions(out)
+    if len(out) > max_chars:
+        out = out[: max_chars - 1] + "…"
+    return out, count
+
+
+def fenced(text: str) -> str:
+    """Wrap text in a code fence longer than any backtick run inside it, so nothing renders."""
+    longest = max((len(m) for m in re.findall(r"`+", text)), default=0)
+    fence = "`" * max(3, longest + 1)
+    return f"{fence}text\n{text}\n{fence}"
+
+
 class Budget:
     """Hard caps on steps, tokens, wall time and cost. Breach raises CapExceeded."""
 

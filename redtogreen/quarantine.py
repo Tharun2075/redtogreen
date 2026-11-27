@@ -5,7 +5,7 @@ from __future__ import annotations
 import ast
 import re
 
-from redtogreen.guard import scrub_mentions
+from redtogreen.guard import fenced, outbound_text
 from redtogreen.types import Verdict
 
 _IDENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
@@ -51,16 +51,23 @@ def _import_line(tree: ast.Module, lines: list[str]) -> int:
     return idx
 
 
+_ODD_BREAKS = re.compile("\r(?!\n)|[\x0b\x0c\x1c-\x1e\x85\u2028\u2029]")
+
+
 def quarantine_patch(source: bytes, test_name: str, reason: str) -> bytes:
     """Add a skip marker above the named test; unchanged if already quarantined."""
     if not _IDENT.match(test_name or ""):
         raise ValueError("test name is not an identifier")
     text = source.decode("utf-8")
+    if _ODD_BREAKS.search(text):
+        raise ValueError("source has line breaks other than \\n; refusing to patch")
     tree = ast.parse(text)
     fn = _find_test(tree, test_name)
     if fn is None:
         raise ValueError(f"test not found: {test_name}")
-    lines = text.splitlines(keepends=True)
+    lines = re.split(r"(?<=\n)", text)
+    if lines and lines[-1] == "":
+        lines.pop()
     for dec in fn.decorator_list:
         if "pytest.mark.skip(" in (ast.get_source_segment(text, dec) or "") and \
                 "quarantined by redtogreen" in (ast.get_source_segment(text, dec) or ""):
@@ -75,7 +82,30 @@ def quarantine_patch(source: bytes, test_name: str, reason: str) -> bytes:
         lines.insert(at, "import pytest\n")
         if at < len(lines) - 1 and lines[at + 1].strip():
             lines.insert(at + 1, "\n")
-    return "".join(lines).encode("utf-8")
+    patched = "".join(lines)
+    _verify(patched, test_name, _count_marks(tree, text) + 1)
+    return patched.encode("utf-8")
+
+
+def _count_marks(tree: ast.Module, text: str) -> int:
+    """Number of redtogreen quarantine decorators in the module."""
+    n = 0
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            for dec in node.decorator_list:
+                seg = ast.get_source_segment(text, dec) or ""
+                n += "quarantined by redtogreen" in seg
+    return n
+
+
+def _verify(patched: str, test_name: str, want: int) -> None:
+    """The patch must parse and add exactly one marker, on the named test."""
+    tree = ast.parse(patched)
+    fn = _find_test(tree, test_name)
+    segs = [ast.get_source_segment(patched, d) or "" for d in (fn.decorator_list if fn else [])]
+    if fn is None or not any("quarantined by redtogreen" in s for s in segs) \
+            or _count_marks(tree, patched) != want:
+        raise ValueError("quarantine patch did not land on the named test only")
 
 
 def _cell(value: object) -> str:
@@ -121,9 +151,9 @@ def pr_body(verdict: Verdict, explanation: str) -> str:
         "",
         evidence_table(verdict),
         "",
-        "### Explanation (model-written, untrusted input was fenced)",
+        "### Explanation (model-written; links, ids and markup removed before posting)",
         "",
-        scrub_mentions(explanation),
+        fenced(outbound_text(explanation)[0]),
         "",
         "Opened by RedToGreen. Not a replacement for code review.",
         "",

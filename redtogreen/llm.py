@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import signal
 import subprocess
 import threading
@@ -21,9 +22,13 @@ from .pricing import Pricing
 from .types import CancelToken, Cancelled, LLMResult, Prompt
 
 
+_VOLATILE = re.compile(r"\b\d+(?:\.\d+)?s\b|0x[0-9a-f]+|\b\d{4}-\d\d-\d\dT[\d:.]+Z?")
+
+
 def prompt_key(prompt: Prompt) -> str:
-    """Stable id of a prompt (template + system + user) for replay lookup."""
-    blob = json.dumps([prompt.template, prompt.system, prompt.user], separators=(",", ":"))
+    """Stable id of a prompt for replay lookup; timings and addresses are ignored."""
+    user = _VOLATILE.sub("#", prompt.user)
+    blob = json.dumps([prompt.template, prompt.system, user], separators=(",", ":"))
     return hashlib.sha256(blob.encode()).hexdigest()[:24]
 
 

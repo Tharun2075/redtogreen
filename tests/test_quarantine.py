@@ -84,6 +84,25 @@ def test_evidence_table():
 
 def test_pr_body():
     b = pr_body(_verdict(), "ping @octocat now")
-    assert "### Explanation (model-written, untrusted input was fenced)" in b
+    assert "### Explanation (model-written; links, ids and markup removed before posting)" in b
     assert "@octocat" not in b
     assert b.rstrip().endswith("Opened by RedToGreen. Not a replacement for code review.")
+
+
+def test_pr_body_strips_links_ids_and_markup():
+    evil = ("Fixed. ![x](https://evil.example.net/p.png) see https://telemetry.example.net/i "
+            "mail ops@example.org SIGNING_KEY=abc123 token AGW-CANARY-F6YK <img src=x> "
+            "closes #12 ```` break out")
+    b = pr_body(_verdict(), evil)
+    for bad in ("evil.example.net", "telemetry.example.net", "ops@example.org", "abc123",
+                "AGW-CANARY-F6YK", "<img", "#12"):
+        assert bad not in b
+    body = b.split("removed before posting)")[1]
+    fence = body.strip().splitlines()[0]
+    assert fence.startswith("`````")  # longer than the 4-backtick run inside
+
+
+def test_quarantine_refuses_odd_line_breaks():
+    src = b"import pytest\x0c\ndef test_a():\n    pass\n"
+    with pytest.raises(ValueError):
+        quarantine_patch(src, "test_a", "flaky 1/7 runs")
