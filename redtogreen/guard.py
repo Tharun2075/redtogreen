@@ -12,7 +12,7 @@ from .types import CapExceeded, GuardError, Untrusted
 
 BRANCH_PREFIX = "redtogreen/"
 _SAFE_BRANCH = re.compile(r"^redtogreen/[a-z0-9][a-z0-9._-]{0,80}$")
-_MENTION = re.compile(r"(?<![\w`])@([A-Za-z0-9][A-Za-z0-9-]{0,38}(?:/[A-Za-z0-9._-]+)?)")
+_MENTION = re.compile(r"@(?=[A-Za-z0-9])")
 
 
 class Tool(str, enum.Enum):
@@ -77,7 +77,7 @@ def check_args_clean(args: dict) -> dict:
 
 def scrub_mentions(text: str) -> str:
     """Neutralise @user and @org/team so no real person is pinged."""
-    return _MENTION.sub(lambda m: "@​" + m.group(1), text)
+    return _MENTION.sub("@\u200b", text)
 
 
 class Budget:

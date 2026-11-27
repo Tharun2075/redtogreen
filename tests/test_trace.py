@@ -67,3 +67,14 @@ def test_thread_safety(tmp_path):
     [x.start() for x in ths]
     [x.join() for x in ths]
     assert sorted(r["seq"] for r in load(t.path)) == list(range(1, 401))
+
+
+def test_redact_extra_patterns(monkeypatch):
+    from redtogreen.trace import redact
+    gh = "gh" + "u_" + "a" * 30
+    url = "https://user:" + "p" * 12 + "@example.com/repo.git"
+    tok = "token " + "z" * 20
+    secret = "s" * 24
+    monkeypatch.setenv("GITHUB_TOKEN", secret)
+    out = redact(f"{gh} {url} {tok} x{secret}x")
+    assert gh not in out and "p" * 12 not in out and "z" * 20 not in out and secret not in out

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import threading
 from datetime import datetime, timezone
@@ -14,16 +15,26 @@ KINDS = {"saw", "decided", "called", "received", "cancelled", "killed", "stopped
 
 _PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("anthropic_key", re.compile(r"sk-ant-[A-Za-z0-9_\-]{8,}")),
-    ("github_token", re.compile(r"(?:gh[pos]_[A-Za-z0-9]{8,}|github_pat_[A-Za-z0-9_]{8,})")),
-    ("bearer", re.compile(r"Bearer\s+[A-Za-z0-9._~+/=\-]+")),
-    ("aws_key", re.compile(r"AKIA[0-9A-Z]{16}")),
+    ("github_token", re.compile(r"(?:gh[pousr]_[A-Za-z0-9]{8,}|github_pat_[A-Za-z0-9_]{8,})")),
+    ("bearer", re.compile(r"(?i)\b(?:Bearer|Basic|token)\s+[A-Za-z0-9._~+/=\-]{8,}")),
+    ("aws_key", re.compile(r"(?:AKIA|ASIA)[0-9A-Z]{16}")),
+    ("url_userinfo", re.compile(r"(?<=://)[^/@\s:]+(?::[^/@\s]*)?@")),
+    ("private_key", re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)")),
 ]
+_SECRET_ENV = ("ANTHROPIC_API_KEY", "GITHUB_TOKEN", "GH_TOKEN")
+
+
+def _env_secrets() -> list[str]:
+    """Exact values of known secret env vars (8+ chars), redacted wherever they appear."""
+    return [v for k in _SECRET_ENV if len(v := os.environ.get(k, "")) >= 8]
 _HOME = re.compile(r"(?:/Users|/home)/[^/\s]+/")
 
 
 def redact(obj: Any) -> Any:
     """Return a copy of obj with secrets and home paths replaced by [REDACTED:<kind>]."""
     if isinstance(obj, str):
+        for value in _env_secrets():
+            obj = obj.replace(value, "[REDACTED:env_secret]")
         for kind, pat in _PATTERNS:
             obj = pat.sub(f"[REDACTED:{kind}]", obj)
         return _HOME.sub("~/", obj)
