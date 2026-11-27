@@ -77,3 +77,10 @@ def test_kill_state(tmp_path):
     t.emit("s", "killed", detail="cap:steps")
     text = monitor.render(t.path, once=True, console=_console())
     assert "KILLED cap:steps" in text
+
+
+def test_control_characters_are_escaped():
+    from redtogreen.monitor import _clip
+    out = _clip("ok\x1b]0;owned\x07\x9b2J", 80)
+    assert "\x1b" not in out and "\x07" not in out and "\x9b" not in out
+    assert "\\x1b" in out

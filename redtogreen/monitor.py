@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -55,8 +56,13 @@ def _parse_ts(ts: object) -> float | None:
     return dt.replace(tzinfo=timezone.utc).timestamp()
 
 
+_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+
+
 def _clip(text: object, n: int) -> str:
+    """One line, control characters shown as \\xNN so trace bytes cannot drive the terminal."""
     s = " ".join(str(text).split())
+    s = _CONTROL.sub(lambda m: f"\\x{ord(m.group()):02x}", s)
     return s if len(s) <= n else s[: n - 1] + "…"
 
 
@@ -122,8 +128,8 @@ def build(recs: list[dict], now: float | None = None) -> RenderableType:
     elapsed = 0.0
     if first is not None:
         elapsed = max(0.0, ((last if ended and last else now)) - first)
-    run_id = recs[0].get("run_id", "?") if recs else "waiting for trace"
-    step = recs[-1].get("step", "-") if recs else "-"
+    run_id = _clip(recs[0].get("run_id", "?"), 40) if recs else "waiting for trace"
+    step = _clip(recs[-1].get("step", "-"), 30) if recs else "-"
     header = Text(f"run {run_id} | step {step} | elapsed {elapsed:.0f}s | {kill_state(recs)}")
 
     calls = Table(title="Last 10 tool calls", expand=True)
@@ -134,8 +140,8 @@ def build(recs: list[dict], now: float | None = None) -> RenderableType:
         blocked = r.get("kind") == "guard_block"
         res = Text("BLOCKED " + _clip(r.get("detail", ""), 40), style="red") if blocked else Text("allowed")
         calls.add_row(
-            str(r.get("seq", "")),
-            Text(str(r.get("tool") or "")),
+            _clip(r.get("seq", ""), 8),
+            Text(_clip(r.get("tool") or "", 30)),
             _text(_args_summary(r.get("args")), bool(r.get("untrusted"))),
             res,
         )
