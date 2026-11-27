@@ -16,7 +16,7 @@ class ConfigError(ValueError):
 DEFAULTS: dict[str, Any] = {
     "mode": "local",
     "llm": "replay",
-    "model": "claude-sonnet-5-5",
+    "model": "claude-opus-5-5",
     "n_reruns": 12,
     "flaky_min_fail": 1,
     "max_steps": 60,
@@ -35,7 +35,9 @@ DEFAULTS: dict[str, Any] = {
     "trace_dir": "traces",
     # verify against the published price list before release
     "prices": {
-        "claude-sonnet-5-5": {"in": 3.0, "out": 15.0},
+        "claude-opus-5-5": {"in": 4.0, "out": 20.0},
+        "claude-sonnet-5-5": {"in": 2.0, "out": 10.0},
+        "claude-fable-5-2": {"in": 10.0, "out": 50.0},
         "replay": {"in": 0.0, "out": 0.0},
     },
 }

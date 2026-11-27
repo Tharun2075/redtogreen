@@ -1,11 +1,25 @@
 {
  "by_key": {
+  "595d60a3e00aa9cd78b1eb19": {
+   "model": "claude-opus-5-5",
+   "recorded_cost_usd": 0.01778,
+   "text": "The failure comes from the CI environment, not from the code change. The `FIXTURE_REGION` environment variable is not set in the container running the tests.\n\n**What the log shows**\n\n- `tests/test_region.py::test_region` asserts that `os.environ.get(\"FIXTURE_REGION\")` is truthy. Its own docstring says it needs that variable and fails when it is unset.\n- The environment dump in the assertion output contains only `PATH`, `HOSTNAME`, `PYTEST_VERSION` and `PYTEST_CURRENT_TEST`. `FIXTURE_REGION` is absent, so the lookup returns `None` and the assertion fails.\n- The other four tests (`test_add`, `test_mul`, and both `test_parse` cases) pass, so the interpreter, dependencies and test collection are all working.\n\n**Why it's not the change**\n\nThe head commit (`5d82321`) failed 12 of 12 runs, and the base commit (`fd85427`) also failed 12 of 12. A failure that is deterministic and happens before and after the change points to a missing piece of runner configuration.\n\n**Likely causes**\n\n- The variable was never added to the CI job or workflow `env` block.\n- It is defined as a CI secret or variable that this job, branch, or fork cannot access. Secrets are often withheld from fork or pull-request builds.\n- The container is started without passing the host variable through, for example `docker run` without `-e FIXTURE_REGION`.\n\n**Suggested fixes**\n\n1. Define `FIXTURE_REGION` in the CI job's environment, or make sure the existing secret or variable is exposed to this job and passed into the container.\n2. Optionally, make the test more robust. It could skip with a clear message when the variable is missing, for example with `pytest.mark.skipif` or `pytest.skip`, or a fixture could provide a default value. Then a missing variable would show up as a skip instead of a failure.",
+   "tokens_in": 905,
+   "tokens_out": 708
+  },
   "7793fa84005978644b2ab40c": {
-   "model": "claude-sonnet-5-5",
-   "recorded_cost_usd": 0.008091,
-   "text": "The likely cause is that `parse_amount` now drops the sign of negative inputs, so `parse_amount(\"-7\")` returns 7 instead of -7. The evidence points to this directly: the failing assertion shows `7 == -7`, while `test_parse_plain` still passes, so unsigned inputs parse correctly and only the minus sign is lost. The failure is deterministic (12 of 12 runs on head, 0 of 12 on base), which fits a logic change rather than flakiness. The add and mul tests pass, so the problem is isolated to the parsing code.\n\nI can't see the actual diff between fd854271 and 23a13ec0, only the test output, so I can't name the exact line. The most probable culprits in that change are an `abs()` call added to the result, stripping or `lstrip(\"-\")` applied to the input before conversion, or a rewritten parsing routine (for example a regex or character loop) that only accumulates digits and ignores a leading `-`. Reviewing the commits that touched `parse_amount` for one of those patterns should confirm the cause quickly.",
-   "tokens_in": 952,
-   "tokens_out": 349
+   "model": "claude-opus-5-5",
+   "recorded_cost_usd": 0.011108,
+   "text": "The likely cause is a change between fd85427 and 23a13ec that makes parse_amount drop the sign of negative inputs. This is inferred from the test output alone, because no diff was included in the material provided.\n\nThe evidence is consistent. tests/test_parse.py::test_parse_negative failed in all 12 runs at the head commit and in none of 12 at the base, so the failure is deterministic rather than flaky. parse_amount(\"-7\") returns 7 instead of -7: the digit is parsed correctly but the minus sign is lost. test_parse_plain still passes, so parsing of unsigned input is intact.\n\nCode that would produce this includes stripping non-digit characters (such as a regex removing anything other than [0-9] or a strip or lstrip call that includes \"-\"), wrapping the result in abs(), or a refactor of sign handling that no longer applies the negation.\n\nTo confirm, look in the diff for changes to parse_amount or any helper it uses to normalize input. If you can supply the diff, I can point to the specific line.",
+   "tokens_in": 557,
+   "tokens_out": 444
+  },
+  "7a687605146f33a788d11914": {
+   "model": "claude-opus-5-5",
+   "recorded_cost_usd": 0.013816,
+   "text": "The failing test, tests/test_timing.py::test_timing, looks flaky because its outcome depends on the clock rather than on the code under test. It seeds a random number generator with time.time_ns() and asserts that the first draw is at least 0.4, so each run effectively flips a weighted coin. The log confirms this: the failing run drew 0.172 from a seed of 1795809531346286230, while the same head commit passed in other runs and failed in 7 of 12. A deterministic regression would fail every time, so the mixed results on identical code point to nondeterminism. The base commit wasn't rerun, so a change on this branch can't be fully ruled out, but the test's own logic explains the failures without one.\n\nQuarantining the test reduces risk in a few ways. It stops a coin-flip failure from blocking merges or training people to rerun CI until it turns green. It also keeps the noise from masking genuine failures in the other tests, and the test can keep running and reporting outside the gating path. The tradeoff is that the test provides no protection while quarantined, so it should be fixed by removing the clock-based seed or asserting on real behavior, then restored to the gating suite.",
+   "tokens_in": 824,
+   "tokens_out": 526
   },
   "8dd4bb932c811eb5f5610844": {
    "model": "claude-sonnet-5-5",

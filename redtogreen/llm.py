@@ -82,9 +82,13 @@ class RecordingLLM:
 
 
 class AnthropicLLM:
-    """Messages API via the official SDK; streaming so cancel is checked per chunk."""
+    """Messages API via the official SDK; streaming so cancel is checked per chunk.
 
-    def __init__(self, model: str, pricing: Pricing, max_tokens: int = 1200, timeout_s: float = 60.0):
+    Current models think before they write, and thinking counts against max_tokens, so it is generous;
+    the run budget still caps total spend.
+    """
+
+    def __init__(self, model: str, pricing: Pricing, max_tokens: int = 16000, timeout_s: float = 300.0):
         import anthropic  # optional dependency: pip install '.[api]'
 
         if not os.environ.get("ANTHROPIC_API_KEY"):
@@ -107,6 +111,10 @@ class AnthropicLLM:
                     raise Cancelled(cancel.reason)
                 parts.append(text)
             final = stream.get_final_message()
+        if final.stop_reason == "refusal":
+            raise RuntimeError("model declined the request")
+        if not "".join(parts).strip():
+            raise RuntimeError(f"model returned no text (stop_reason {final.stop_reason})")
         tin, tout = final.usage.input_tokens, final.usage.output_tokens
         return LLMResult(text="".join(parts), tokens_in=tin, tokens_out=tout,
                          cost_usd=self.pricing.cost(self.model, tin, tout))

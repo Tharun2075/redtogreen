@@ -16,7 +16,7 @@ cp .env.example .env && make setup && make demo
 `.env` holds no secrets in the repo; both keys in it are optional. Replay mode needs neither.
 
 ## Key mode
-`redtogreen demo --llm api` makes live model calls and needs `ANTHROPIC_API_KEY` in `.env`. Measured cost: the recorded runs in `replays/answers.json` (`recorded_cost_usd`) cost between $0.0081 and $0.0116 per run.
+`redtogreen demo --llm api` makes live model calls and needs `ANTHROPIC_API_KEY` in `.env`. Measured cost: the recorded runs in `replays/answers.json` (`recorded_cost_usd`) cost between $0.0111 and $0.0178 per run on `claude-opus-5-5`.
 
 ## Commands
 - `redtogreen run --head <sha>`: handle one red build.
