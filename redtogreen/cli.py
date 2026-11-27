@@ -18,10 +18,13 @@ FORGE_DIR = Path(".forge")
 
 
 def _backend(choice: str) -> str:
-    """docker when available; subprocess only when asked or when Docker is missing (labelled weaker)."""
+    """docker when available; the weaker subprocess backend only when asked for by name."""
     if choice != "auto":
         return choice
-    return "docker" if sandbox.docker_available() else "subprocess"
+    if sandbox.docker_available():
+        return "docker"
+    raise SystemExit("Docker is not running. Start Docker, or pass --backend subprocess to accept "
+                     f"the weaker sandbox ({sandbox.SUBPROCESS_WARNING}).")
 
 
 def _llm(cfg, args):

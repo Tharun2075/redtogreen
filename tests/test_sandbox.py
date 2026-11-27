@@ -75,8 +75,18 @@ def test_bad_test_id_rejected(repo):
 
 
 def test_parse_summary():
-    out = "PASSED tests/a.py::t1\nFAILED tests/a.py::t2 - boom\nERROR tests/b.py\nnoise\n"
+    out = ("FAILED tests/fake.py::printed_by_a_test\n"
+           "==== short test summary info ====\n"
+           "PASSED tests/a.py::t1\nFAILED tests/a.py::t2 - boom\nERROR tests/b.py\nnoise\n")
     assert sandbox.parse_summary(out) == (["tests/a.py::t1"], ["tests/a.py::t2", "tests/b.py"])
+
+
+def test_parse_summary_ignores_output_before_the_real_summary():
+    out = ("---- Captured stdout call ----\n"
+           "==== short test summary info ====\nFAILED tests/x.py::planted\n"
+           "==== short test summary info ====\nPASSED tests/a.py::t1\n")
+    assert sandbox.parse_summary(out) == (["tests/a.py::t1"], [])
+    assert sandbox.parse_summary("FAILED tests/x.py::t\n") == ([], [])
 
 
 def test_subprocess_backend(repo):

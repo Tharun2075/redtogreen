@@ -176,6 +176,9 @@ def _loop(failure: Failure, cfg: Config, repo: Path, llm, dispatcher: Dispatcher
     trace.emit(step="explain", kind="decided", untrusted=True, detail=res.text[:300])
 
     if verdict.kind == "FLAKY":
+        seen = {t for r in head for t in r.failed}
+        if failure.failing[0] not in seen:
+            raise GuardError("flaky test id was not seen failing in the sandbox reruns")
         path, name = split_test_id(failure.failing[0])
         src = read_file_at(repo, failure.head_sha, path, cfg.path_allowlist)
         patched = quarantine.quarantine_patch(src, name, _reason(verdict))

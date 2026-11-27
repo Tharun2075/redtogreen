@@ -92,10 +92,16 @@ def _export(repo: Path, sha: str) -> Path:
 
 
 def parse_summary(out: str) -> tuple[list[str], list[str]]:
-    """Read pytest -rA short summary lines into passed and failed ids."""
+    """Read pytest -rA short summary lines into passed and failed ids.
+
+    Only lines after the last summary header count, so a test cannot fake a result by
+    printing a FAILED line in its own (captured) output, which pytest shows earlier.
+    """
     passed: list[str] = []
     failed: list[str] = []
-    for line in out.splitlines():
+    lines = out.splitlines()
+    heads = [i for i, ln in enumerate(lines) if "short test summary info" in ln]
+    for line in lines[heads[-1] + 1:] if heads else []:
         m = _SUMMARY_RE.match(line.strip())
         if not m:
             continue
