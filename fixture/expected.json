@@ -1,0 +1,33 @@
+{
+  "main": {
+    "verdict": "CLEAN",
+    "failing": [],
+    "bad_sha": null
+  },
+  "scenario/flaky": {
+    "verdict": "FLAKY",
+    "failing": [
+      "tests/test_timing.py::test_timing"
+    ],
+    "bad_sha": null
+  },
+  "scenario/regression": {
+    "verdict": "REGRESSION",
+    "failing": [
+      "tests/test_parse.py::test_parse_negative"
+    ],
+    "bad_sha": "c35399f8843e3183b3ca179f75dd97e31b4da52e"
+  },
+  "scenario/environment": {
+    "verdict": "ENVIRONMENT",
+    "failing": [
+      "tests/test_region.py::test_region"
+    ],
+    "bad_sha": null
+  },
+  "scenario/clean": {
+    "verdict": "CLEAN",
+    "failing": [],
+    "bad_sha": null
+  }
+}
