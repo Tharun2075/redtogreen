@@ -1,0 +1,33 @@
+# RedToGreen settings. Every key is optional; these are the defaults.
+[agent]
+# Run
+mode = "local"                 # "local" or "github"
+llm = "replay"                 # "replay", "api" or "cli"
+model = "claude-sonnet-5-5"
+n_reruns = 7                   # reruns per side when classifying
+flaky_min_fail = 1             # failures needed before a test counts as flaky
+
+# Budget (hard caps)
+max_steps = 60
+max_tokens = 60000
+max_wall_s = 600
+max_cost_usd = 0.50
+cpu = 1.0
+mem_mb = 512
+pids = 128
+test_timeout_s = 60
+
+# Scope
+path_allowlist = ["tests/**", "src/**", "pytest.ini", "conftest.py"]
+allowed_repos = ["local:sample-repo"]
+base_branch = "main"
+
+# Kill switch and audit trail
+stop_file = ".redtogreen/STOP"
+heartbeat_s = 5
+trace_dir = "traces"
+
+# Prices in USD per million tokens; verify against the published price list before release
+[agent.prices]
+claude-sonnet-5-5 = { in = 3.0, out = 15.0 }
+replay = { in = 0.0, out = 0.0 }
