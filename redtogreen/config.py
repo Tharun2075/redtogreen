@@ -134,3 +134,22 @@ def load(path: str | Path = "redtogreen.toml", env: Mapping[str, str] = os.envir
         has_api_key=bool(env.get("ANTHROPIC_API_KEY")),
         has_github_token=bool(env.get("GITHUB_TOKEN")),
     )
+
+
+def load_dotenv(path: Path | str = ".env", env=None) -> int:
+    """Copy KEY=VALUE lines from a local .env into env (existing values win); return count set."""
+    env = os.environ if env is None else env
+    p = Path(path)
+    if not p.is_file():
+        return 0
+    n = 0
+    for raw in p.read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, _, val = line.partition("=")
+        key, val = key.strip(), val.strip().strip("'\"")
+        if key.isidentifier() and val and key not in env:
+            env[key] = val
+            n += 1
+    return n

@@ -1,5 +1,5 @@
 #!/bin/sh
 # Refuse tool-attribution trailers in commit messages.
-if grep -qiE '^(co-authored-by:|generated with)' "$1"; then
+if grep -qiE '^(co[-]authored[-]by:|generated[ ]with)' "$1"; then
   echo "commit-msg: attribution trailers are not allowed in this repo"; exit 1
 fi

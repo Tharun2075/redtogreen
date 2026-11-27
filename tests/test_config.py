@@ -48,3 +48,12 @@ def test_env_flags_hold_presence_only():
 def test_frozen():
     with pytest.raises(Exception):
         Config().mode = "github"
+
+
+def test_load_dotenv_sets_only_missing_values(tmp_path):
+    from redtogreen.config import load_dotenv
+    f = tmp_path / ".env"
+    f.write_text("# comment\nANTHROPIC_API_KEY=\nA_KEY='one'\nB_KEY=two\nbad line\n")
+    env = {"B_KEY": "kept"}
+    assert load_dotenv(f, env) == 1
+    assert env == {"A_KEY": "one", "B_KEY": "kept"}

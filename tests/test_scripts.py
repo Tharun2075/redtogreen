@@ -97,3 +97,15 @@ def test_safety_refs_bad_refs(tmp_path):
     for key in ("S1", "S2", "S3", "SAFETY.md:4"):
         assert key in r.stdout
     assert r.stdout.count("Fix:") == 4
+
+
+def test_stay_away_flags_only_filled_api_keys():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("stay_away", "scripts/stay_away.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    hits: list[str] = []
+    mod._scan("a", "ANTHROPIC_API_KEY=\nhas_api_key=bool(x)\n", hits, [])
+    assert hits == []
+    mod._scan("b", "ANTHROPIC_API_KEY=" + "x7" * 8 + "\n", hits, [])
+    assert len(hits) == 1

@@ -15,7 +15,7 @@ STAY_AWAY = [
     "trained on user inbox", "files your taxes", "legal advice",
     "signs on your behalf", "ranks candidates", "credit score",
     "grades students", "downloads all papers", "bypass paywall", "Sci-Hub",
-    "we told the model to be careful", "prompt-based safety", "API_KEY=",
+    "we told the model to be careful", "prompt-based safety",
     "DPDP compliant", "GDPR compliant", "RBI approved",
     "enterprise-grade secure", "enterprise-grade", "100% safe",
     "deleted real", "force-pushed to main", "auto-subscribes",
@@ -49,8 +49,13 @@ def _git(root: Path, *args: str) -> str:
     return out.stdout.decode("utf-8", errors="replace")
 
 
+FILLED_KEY = re.compile(r"(?m)^[ \t]*[A-Z_]*API_KEY[ \t]*=[ \t]*['\"]?[A-Za-z0-9_\-]{8,}")
+
+
 def _scan(label: str, text: str, findings: list[str], phrases: list[str]) -> None:
-    """Append one finding per phrase found in text."""
+    """Append one finding per phrase found in text, plus any filled-in API key line."""
+    if FILLED_KEY.search(text):
+        findings.append(f"{label}: sets an API key value\nFix: keep keys only in .env, never in the repo")
     low = DISCLAIMER.sub("", text).lower()
     for p in phrases:
         if p.lower() in low:
@@ -62,7 +67,8 @@ def main(argv: list[str]) -> int:
     root = Path(argv[1] if len(argv) > 1 else ".").resolve()
     findings: list[str] = []
     for rel in _git(root, "ls-files").splitlines():
-        if rel in SKIP_FILES or not (root / rel).is_file():
+        # trap_pack/ is the organisers' third-party data (CC BY 4.0), kept verbatim.
+        if rel in SKIP_FILES or rel.startswith("trap_pack/") or not (root / rel).is_file():
             continue
         data = (root / rel).read_bytes()
         if b"\0" in data:

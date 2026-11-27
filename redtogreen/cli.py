@@ -205,6 +205,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    config_mod.load_dotenv()
     args = build_parser().parse_args(argv)
     return args.fn(args)
 

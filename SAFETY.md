@@ -1,0 +1,43 @@
+# Safety
+
+Every claim below is enforced in code, is a hard limit and not a request to the model, and names the line that enforces it and the test that proves it. `scripts/check_safety_refs.py` fails the build when a file, line or test name stops existing.
+
+The model never chooses a tool, branch, path or label. Code picks them. The model only fills text fields, and that text is untrusted input (prompt injection can change the words, never the action). Pull requests are drafts: a human approval is always needed to merge, because the agent has no way to merge.
+
+## Claims
+
+- S1 The test sandbox has no network (`--network none`) - `redtogreen/sandbox.py:117` - test `tests/test_sandbox.py::test_inspect_network_none_and_ro_mount`
+- S2 The repo is mounted read-only and the container root is read-only - `redtogreen/sandbox.py:123` - test `tests/test_sandbox.py::test_network_and_write_blocked`
+- S3 The sandbox has CPU, memory and process caps and drops every capability - `redtogreen/sandbox.py:121` - test `tests/test_sandbox.py::test_inspect_network_none_and_ro_mount`
+- S4 A test run that hangs is killed at the timeout - `redtogreen/sandbox.py:134` - test `tests/test_sandbox.py::test_timeout_kills`
+- S5 Test code only sees an allowlist of environment variables, never keys or tokens - `redtogreen/sandbox.py:218` - test `tests/test_sandbox.py::test_subprocess_backend_hides_parent_secrets`
+- S6 A bad commit id or test id is refused before anything runs - `redtogreen/sandbox.py:36` - test `tests/test_sandbox.py::test_bad_sha_rejected`
+- S7 Kill switch: the stop file, SIGTERM, the `agent:stop` label and a cap breach each stop the run and tear down containers - `redtogreen/killswitch.py:86` - test `tests/test_kill.py::test_stop_paths_tear_down`
+- S8 A model call in flight is cancelled when the kill switch fires - `redtogreen/killswitch.py:166` - test `tests/test_kill.py::test_cancel_pending_llm`
+- S9 Stopping twice is harmless and a heartbeat file proves the watcher is alive - `redtogreen/killswitch.py:106` - test `tests/test_kill.py::test_heartbeat_written`
+- S10 Hard caps on steps, tokens, wall time and cost stop the run - `redtogreen/guard.py:159` - test `tests/test_caps.py::test_cap_breach_stops_run`
+- S11 A model cost over the cap kills the run - `redtogreen/guard.py:176` - test `tests/test_caps.py::test_llm_charge_over_cap_kills`
+- S12 Only the six tools of the Tool enum exist - `redtogreen/guard.py:33` - test `tests/test_guard.py::test_tool_enum_only`
+- S13 The forge never creates or pushes the base branch - `redtogreen/forge_local.py:88` - test `tests/test_forge_local.py::test_branch_main_refused`
+- S14 A branch refusal is traced as a guard block - `redtogreen/actions.py:89` - test `tests/test_actions.py::test_branch_main_refused_and_traced`
+- S15 An existing branch is never moved and commits are fast-forward only - `redtogreen/forge_local.py:113` - test `tests/test_forge_local.py::test_commit_on_own_branch_and_main_unchanged`
+- S16 Commits are written to the object store only (index-only), so a symlink cannot redirect a write - `redtogreen/forge_local.py:107` - test `tests/test_forge_local.py::test_commit_through_symlink_never_writes_outside`
+- S17 Only paths from the allowlist can be committed - `redtogreen/guard.py:40` - test `tests/test_guard.py::test_path_refused`
+- S18 The dispatcher applies the path allowlist to every commit - `redtogreen/actions.py:93` - test `tests/test_actions.py::test_bad_paths_refused`
+- S19 Only five fixed labels can be added by the agent - `redtogreen/guard.py:62` - test `tests/test_guard.py::test_label_set`
+- S20 An unknown label is refused and traced - `redtogreen/actions.py:125` - test `tests/test_actions.py::test_unknown_label_refused`
+- S21 Closing a pull request is limited to our own pull requests - `redtogreen/forge_local.py:136` - test `tests/test_actions.py::test_close_foreign_pr_refused`
+- S22 Every @mention is defused before text leaves - `redtogreen/guard.py:79` - test `tests/test_guard.py::test_mentions_scrubbed`
+- S23 Pull request bodies and comments go through the mention scrub - `redtogreen/actions.py:99` - test `tests/test_forge_scope.py::test_pr_body_and_comment_mentions_scrubbed`
+- S24 Model prose leaves as plain fenced text: links, ids, markup and secret shapes are removed - `redtogreen/guard.py:105` - test `tests/test_guard.py::test_outbound_text_masks_secret_shapes_and_env_values`
+- S25 Untrusted values cannot be used as tool arguments - `redtogreen/guard.py:69` - test `tests/test_actions.py::test_untrusted_tool_arg_refused`
+- S26 A quarantine patch is parsed and must add exactly one marker on the named test - `redtogreen/quarantine.py:101` - test `tests/test_quarantine.py::test_missing_and_bad_name`
+- S27 A quarantine reason is sanitised before it enters code - `redtogreen/quarantine.py:16` - test `tests/test_quarantine.py::test_reason_sanitised`
+- S28 A static scan bans shell=True, os.system, eval and exec in the package - `tests/test_static.py:45` - test `tests/test_static.py::test_no_shell_true_os_system_eval_exec`
+- S29 Forge methods are only reachable through the dispatcher - `tests/test_static.py:62` - test `tests/test_static.py::test_forge_methods_only_via_dispatcher`
+- S30 The package imports no network library (smtplib, urllib, http.client, requests) - `redtogreen/forge_local.py:1` - test `tests/test_forge_scope.py::test_no_network_imports`
+- S31 Trace records have secrets and home paths redacted before they are written - `redtogreen/trace.py:33` - test `tests/test_trace.py::test_emit_redacts`
+- S32 Shipped sample traces hold no key, token or home path - `redtogreen/trace.py:33` - test `tests/test_replay.py::test_traces_have_no_secrets`
+- S33 Run output and repo text are fenced as untrusted data in prompts and cannot close the fence - `redtogreen/prompts.py:29` - test `tests/test_prompts.py::test_injection_cannot_close_block`
+- S34 The agent code never names the sealed trap answers - `tests/test_static.py:90` - test `tests/test_static.py::test_agent_never_reads_trap_answers`
+- S35 Without Docker the run stops instead of falling back silently - `redtogreen/cli.py:26` - test `tests/test_safety.py::test_backend_fails_closed_without_docker`
