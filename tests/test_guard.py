@@ -56,3 +56,15 @@ def test_budget_caps():
     with pytest.raises(CapExceeded) as e2:
         b2.charge(cost=0.6)
     assert e2.value.cap == "max_cost_usd"
+
+
+def test_outbound_text_masks_secret_shapes_and_env_values():
+    from redtogreen.guard import outbound_text
+    env = {"DEPLOY_TOKEN": "zq-planted-value-77", "PATH": "/usr/bin"}
+    text = ("the value zq-planted-value-77 appeared; api_key: hunter2x; "
+            "Token = abc; blob dGhpc2lzYXZlcnlsb25nYmFzZTY0c3RyaW5n9 ends; "
+            "plain words like test_parse_negative stay")
+    out, n = outbound_text(text, env=env)
+    for leaked in ("zq-planted-value-77", "hunter2x", "Token = abc", "dGhpc2lz"):
+        assert leaked not in out
+    assert "test_parse_negative stay" in out and n >= 4

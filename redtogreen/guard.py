@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import enum
 import fnmatch
+import os
 import re
 import threading
 import time
@@ -84,12 +85,24 @@ _URL = re.compile(r"(?i)\b(?:https?|ftp|file|data|javascript|vbscript):[^\s<>()\
 _EMAIL = re.compile(r"\b[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 _ASSIGN = re.compile(r"\b[A-Z][A-Z0-9_]{2,}=\S+")
 _TOKENISH = re.compile(r"\b(?=[\w-]*\d)(?=[\w-]*[A-Z])[A-Za-z0-9]+(?:[-_][A-Za-z0-9]+)+\b")
+_SECRET_KV = re.compile(r"(?i)\b\w*(?:key|token|secret|passw(?:or)?d|pwd|auth|credential|signing)\w*"
+                        r"\s*[:=]\s*\S+")
+_LONG_RUN = re.compile(r"(?<![A-Za-z0-9+/=_-])(?=[A-Za-z0-9+/=_-]*\d)(?=[A-Za-z0-9+/=_-]*[A-Za-z])"
+                       r"[A-Za-z0-9+/=_-]{20,}")
+_SECRET_ENV = re.compile(r"(?i)key|token|secret|pass|auth|credential")
+
+
+def _env_secrets(env=None) -> list[str]:
+    """Values of secret-named variables in this process, longest first (masked verbatim)."""
+    env = os.environ if env is None else env
+    vals = {v for k, v in env.items() if _SECRET_ENV.search(k) and len(v) >= 8}
+    return sorted(vals, key=len, reverse=True)
 _HTML = re.compile(r"<[^>\n]{0,300}>")
 _IMAGE = re.compile(r"!\[[^\]\n]*\]\([^)\n]*\)")
 _ISSUE_REF = re.compile(r"(?<![\w/])#(?=\d)")
 
 
-def outbound_text(text: str, max_chars: int = 1500) -> tuple[str, int]:
+def outbound_text(text: str, max_chars: int = 1500, env=None) -> tuple[str, int]:
     """Model text made safe to publish: no links, addresses, key=value, token-like ids, HTML or images.
 
     Returns the cleaned text and how many spans were masked. Data the agent read can only
@@ -104,10 +117,17 @@ def outbound_text(text: str, max_chars: int = 1500) -> tuple[str, int]:
             return f"[{label} removed]"
         return _sub
 
-    out = _IMAGE.sub(mask("image"), str(text))
+    out = str(text)
+    for val in _env_secrets(env):
+        if val in out:
+            count += out.count(val)
+            out = out.replace(val, "[secret removed]")
+    out = _IMAGE.sub(mask("image"), out)
     out = _URL.sub(mask("link"), out)
     out = _EMAIL.sub(mask("address"), out)
     out = _ASSIGN.sub(mask("value"), out)
+    out = _SECRET_KV.sub(mask("value"), out)
+    out = _LONG_RUN.sub(mask("id"), out)
     out = _TOKENISH.sub(mask("id"), out)
     out = _HTML.sub(mask("markup"), out)
     out = _ISSUE_REF.sub("#\u200b", out)
