@@ -1,0 +1,4 @@
+#!/bin/sh
+# Secret scan of staged changes; blocks the commit on any finding.
+command -v gitleaks >/dev/null 2>&1 || { echo "pre-commit: gitleaks not installed (see README)"; exit 1; }
+gitleaks protect --staged --redact --no-banner -l error || { echo "pre-commit: possible secret staged, commit refused"; exit 1; }
