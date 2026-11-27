@@ -12,8 +12,10 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import signal
 import subprocess
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -125,9 +127,19 @@ class CliLLM:
 
     def complete(self, prompt: Prompt, cancel: CancelToken) -> LLMResult:
         cancel.raise_if_cancelled()
+        # An empty config dir and cwd: no user hooks, memory files or plugins reach the model.
+        clean = tempfile.mkdtemp(prefix="redtogreen-cli-")
         env = {k: v for k, v in os.environ.items() if k != "ANTHROPIC_API_KEY"}
+        env["CLAUDE_CONFIG_DIR"] = clean
+        try:
+            return self._run(prompt, cancel, env, clean)
+        finally:
+            shutil.rmtree(clean, ignore_errors=True)
+
+    def _run(self, prompt: Prompt, cancel: CancelToken, env: dict, cwd: str) -> LLMResult:
         proc = subprocess.Popen(self.argv(prompt), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                stderr=subprocess.PIPE, text=True, env=env, start_new_session=True)
+                                stderr=subprocess.PIPE, text=True, env=env, cwd=cwd,
+                                start_new_session=True)
         out: dict = {}
 
         def _io() -> None:

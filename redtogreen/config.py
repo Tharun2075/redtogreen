@@ -17,7 +17,7 @@ DEFAULTS: dict[str, Any] = {
     "mode": "local",
     "llm": "replay",
     "model": "claude-sonnet-5-5",
-    "n_reruns": 7,
+    "n_reruns": 12,
     "flaky_min_fail": 1,
     "max_steps": 60,
     "max_tokens": 60000,

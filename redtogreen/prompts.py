@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 
+from redtogreen.quarantine import base_summary
 from redtogreen.types import Failure, Prompt, Verdict
 
 _BASE = (
@@ -41,7 +42,7 @@ def build(template: str, failure: Failure, verdict: Verdict,
     system = TEMPLATES[template]
     parts = [
         f"Verdict: {verdict.kind}; failed {verdict.fails} of {verdict.runs} runs; "
-        f"base failed {verdict.base_fails}.",
+        f"{base_summary(verdict)}.",
         _block("repo", failure.repo),
         _block("base_sha", failure.base_sha),
         _block("head_sha", failure.head_sha),

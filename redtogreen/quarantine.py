@@ -117,6 +117,20 @@ def _failed_count(row: dict) -> int:
     return len(failed) if isinstance(failed, (list, tuple)) else int(failed or 0)
 
 
+def base_runs(verdict: Verdict) -> int:
+    """Number of evidence rows from the base commit (rows after the head's own rows)."""
+    shas = [str(r.get("sha", "")) for r in verdict.evidence]
+    return sum(1 for x in shas if shas and x != shas[0])
+
+
+def base_summary(verdict: Verdict) -> str:
+    """Base side in words; the base is rerun only when head failed every run."""
+    n = base_runs(verdict)
+    if n == 0:
+        return "base not rerun (head passed at least once)"
+    return f"base failed {verdict.base_fails} of {n}"
+
+
 def evidence_table(verdict: Verdict) -> str:
     """Markdown table of every run plus a one-line summary."""
     out = ["| sha | run | exit | failed | duration_s | timed_out |", "|---|---|---|---|---|---|"]
@@ -136,7 +150,7 @@ def evidence_table(verdict: Verdict) -> str:
             break
     out.append("")
     out.append(f"{verdict.kind}: failed {verdict.fails} of {verdict.runs} runs on {sha}; "
-               f"base failed {verdict.base_fails} of {verdict.runs}")
+               + base_summary(verdict))
     return "\n".join(out)
 
 

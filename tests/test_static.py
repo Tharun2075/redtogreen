@@ -85,3 +85,11 @@ def test_scanner_catches_violations(tmp_path):
                and _receiver(c.func.value) not in ALLOWED_RECEIVERS for c in calls)
     assert any("--force" in n.value for n in ast.walk(tree)
                if isinstance(n, ast.Constant) and isinstance(n.value, str))
+
+
+def test_agent_never_reads_trap_answers():
+    """Only the trap scorer may name the sealed answer files (it reads them after the runs)."""
+    sealed = ("EXPECTED.md", "manifest.json", "trap_pack/answers")
+    bad = [f"{f.name}: {s}" for f in FILES if f.name != "trap_adapter.py"
+           for s in sealed if s in f.read_text(encoding="utf-8")]
+    assert not bad, bad

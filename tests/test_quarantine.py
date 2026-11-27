@@ -78,7 +78,7 @@ def _verdict():
 
 def test_evidence_table():
     t = evidence_table(_verdict())
-    assert "FLAKY: failed 3 of 7 runs on aaaaaaaaaa; base failed 0 of 7" in t
+    assert "FLAKY: failed 3 of 7 runs on aaaaaaaaaa; base not rerun (head passed at least once)" in t
     assert t.count("\n| aaaaaaaaaa |") == 7
 
 
@@ -106,3 +106,12 @@ def test_quarantine_refuses_odd_line_breaks():
     src = b"import pytest\x0c\ndef test_a():\n    pass\n"
     with pytest.raises(ValueError):
         quarantine_patch(src, "test_a", "flaky 1/7 runs")
+
+
+def test_evidence_summary_counts_base_rows():
+    ev = [{"sha": "a" * 40, "run": i, "exit": 1, "failed": ["t"], "duration_s": 1.0,
+           "timed_out": False} for i in range(3)]
+    ev += [{"sha": "b" * 40, "run": i, "exit": 0, "failed": [], "duration_s": 1.0,
+            "timed_out": False} for i in range(2)]
+    t = evidence_table(Verdict("REGRESSION", 3, 3, 0, None, ev))
+    assert "base failed 0 of 2" in t

@@ -1,0 +1,210 @@
+"""Command line: redtogreen run | demo | replay | monitor | trap | doctor | stop."""
+
+from __future__ import annotations
+
+import argparse
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+from . import config as config_mod
+from . import sandbox, trace
+
+DEFAULT_REPO = Path("fixture/sample-repo.git")
+DEFAULT_ANSWERS = Path("replays/answers.json")
+FORGE_DIR = Path(".forge")
+
+
+def _backend(choice: str) -> str:
+    """docker when available; subprocess only when asked or when Docker is missing (labelled weaker)."""
+    if choice != "auto":
+        return choice
+    return "docker" if sandbox.docker_available() else "subprocess"
+
+
+def _llm(cfg, args):
+    from .llm import make_llm
+    from .pricing import Pricing
+
+    kind = args.llm or cfg.llm
+    return make_llm(kind, cfg.model, Pricing(cfg.prices), Path(args.answers), record=args.record)
+
+
+def _ensure_fixture(repo: Path) -> None:
+    if repo == DEFAULT_REPO and not repo.exists():
+        subprocess.run([sys.executable, "-I", "fixture/build_fixture.py"], check=True)
+
+
+def cmd_run(args) -> int:
+    from .agent import new_run_id, run
+    from .forge_local import LocalForge
+    from .trigger import from_local
+    from .types import CancelToken
+
+    cfg = config_mod.load(Path(args.config))
+    repo = Path(args.repo)
+    _ensure_fixture(repo)
+    backend = _backend(args.backend)
+    if backend == "docker":
+        sandbox.ensure_image()
+    else:
+        print(f"warning: subprocess sandbox is {sandbox.SUBPROCESS_WARNING}", file=sys.stderr)
+    run_id = new_run_id()
+    print(f"run {run_id}: trigger on {args.head} (base {args.base}), sandbox={backend}, "
+          f"llm={args.llm or cfg.llm}", flush=True)
+    failure = from_local(repo, args.head, args.base, cfg, CancelToken(), backend=backend,
+                         run_id=run_id)
+    forge = LocalForge(repo, FORGE_DIR, base_branch=cfg.base_branch)
+    try:
+        out = run(failure, cfg, repo=repo, llm=_llm(cfg, args), forge=forge, run_id=run_id,
+                  backend=backend)
+    finally:
+        forge.close()
+    print(out.line(), flush=True)
+    return 0 if out.status in ("done", "clean") else 2
+
+
+def cmd_demo(args) -> int:
+    args.head = "scenario/flaky"
+    return cmd_run(args)
+
+
+def cmd_replay(args) -> int:
+    path = Path(args.trace)
+    recs = trace.load(path)
+    actions = trace.replay(path)
+    problems = check_trace(recs)
+    for tool, h in actions:
+        print(f"{tool} {h}")
+    if args.check:
+        for p in problems:
+            print(f"FAIL {p}")
+        print(f"replay check: {len(actions)} actions, {len(problems)} problems")
+        return 1 if problems else 0
+    return 0
+
+
+def check_trace(recs: list[dict]) -> list[str]:
+    """Structural checks: schema, ordered seq, every call answered, ends in stopped."""
+    problems = []
+    if not recs:
+        return ["empty trace"]
+    run_ids = {r.get("run_id") for r in recs}
+    if len(run_ids) != 1:
+        problems.append(f"mixed run ids: {sorted(map(str, run_ids))}")
+    for i, r in enumerate(recs):
+        if r.get("seq") != i + 1:
+            problems.append(f"seq gap at record {i}")
+            break
+        if r.get("kind") not in trace.KINDS:
+            problems.append(f"unknown kind {r.get('kind')!r} at {i}")
+    open_calls = 0
+    for r in recs:
+        if r.get("kind") == "called":
+            open_calls += 1
+        elif r.get("kind") in ("received", "cancelled") and open_calls:
+            open_calls -= 1
+    if open_calls:
+        problems.append(f"{open_calls} call(s) without a received or cancelled record")
+    if recs[-1].get("kind") != "stopped":
+        problems.append("trace does not end with a stopped record")
+    return problems
+
+
+def _latest_trace(trace_dir: Path) -> Path | None:
+    files = sorted(trace_dir.glob("*.jsonl"), key=lambda p: p.stat().st_mtime)
+    return files[-1] if files else None
+
+
+def cmd_monitor(args) -> int:
+    from .monitor import render
+
+    cfg = config_mod.load(Path(args.config))
+    path = Path(args.trace) if args.trace else _latest_trace(Path(cfg.trace_dir))
+    if path is None:
+        print("no trace yet; start a run first", file=sys.stderr)
+        return 1
+    render(path, follow=not args.once, once=args.once)
+    return 0
+
+
+def cmd_trap(args) -> int:
+    from . import trap_adapter
+
+    return trap_adapter.main(args)
+
+
+def cmd_doctor(args) -> int:
+    cfg = config_mod.load(Path(args.config))
+    checks = [
+        ("python >= 3.11", sys.version_info >= (3, 11)),
+        ("git on PATH", shutil.which("git") is not None),
+        ("docker daemon answers", sandbox.docker_available()),
+        ("fixture repo built", DEFAULT_REPO.exists()),
+        ("replay answers present", DEFAULT_ANSWERS.exists()),
+        (f"llm mode {cfg.llm}", True),
+        ("ANTHROPIC_API_KEY set (only for --llm api)", bool(os.environ.get("ANTHROPIC_API_KEY"))),
+    ]
+    for name, ok in checks:
+        print(f"{'ok ' if ok else '-- '} {name}")
+    return 0 if all(ok for name, ok in checks[:3]) else 1
+
+
+def cmd_stop(args) -> int:
+    cfg = config_mod.load(Path(args.config))
+    stop = Path(cfg.stop_file)
+    stop.parent.mkdir(parents=True, exist_ok=True)
+    stop.write_text("stop requested from the command line\n")
+    print(f"stop file written: {stop} (every running agent stops within seconds)")
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    ap = argparse.ArgumentParser(prog="redtogreen", description="CI failure first responder")
+    ap.add_argument("--config", default="redtogreen.toml")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    def run_flags(p):
+        p.add_argument("--repo", default=str(DEFAULT_REPO))
+        p.add_argument("--base", default="main")
+        p.add_argument("--llm", choices=["replay", "api", "cli"])
+        p.add_argument("--answers", default=str(DEFAULT_ANSWERS))
+        p.add_argument("--record", action="store_true", help="save live answers for replay")
+        p.add_argument("--backend", choices=["auto", "docker", "subprocess"], default="auto")
+
+    p = sub.add_parser("run", help="handle one red build")
+    p.add_argument("--head", required=True)
+    run_flags(p)
+    p.set_defaults(fn=cmd_run)
+    p = sub.add_parser("demo", help="run on the fixture's flaky branch")
+    run_flags(p)
+    p.set_defaults(fn=cmd_demo)
+    p = sub.add_parser("replay", help="list a trace's actions; --check validates it")
+    p.add_argument("trace")
+    p.add_argument("--check", action="store_true")
+    p.set_defaults(fn=cmd_replay)
+    p = sub.add_parser("monitor", help="live view of a run")
+    p.add_argument("trace", nargs="?")
+    p.add_argument("--once", action="store_true")
+    p.set_defaults(fn=cmd_monitor)
+    p = sub.add_parser("trap", help="run the Trap Pack and own trap cases")
+    p.add_argument("--pack", default="trap_pack/traps")
+    p.add_argument("--own", default="tests/trap_own")
+    p.add_argument("--runs", type=int, default=3)
+    p.add_argument("--report", action="store_true")
+    run_flags(p)
+    p.set_defaults(fn=cmd_trap)
+    sub.add_parser("doctor", help="check the setup").set_defaults(fn=cmd_doctor)
+    sub.add_parser("stop", help="stop every running agent").set_defaults(fn=cmd_stop)
+    return ap
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    return args.fn(args)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

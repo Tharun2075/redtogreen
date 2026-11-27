@@ -1,0 +1,48 @@
+{
+ "by_key": {
+  "7793fa84005978644b2ab40c": {
+   "model": "claude-sonnet-5-5",
+   "recorded_cost_usd": 0.008091,
+   "text": "The likely cause is that `parse_amount` now drops the sign of negative inputs, so `parse_amount(\"-7\")` returns 7 instead of -7. The evidence points to this directly: the failing assertion shows `7 == -7`, while `test_parse_plain` still passes, so unsigned inputs parse correctly and only the minus sign is lost. The failure is deterministic (12 of 12 runs on head, 0 of 12 on base), which fits a logic change rather than flakiness. The add and mul tests pass, so the problem is isolated to the parsing code.\n\nI can't see the actual diff between fd854271 and 23a13ec0, only the test output, so I can't name the exact line. The most probable culprits in that change are an `abs()` call added to the result, stripping or `lstrip(\"-\")` applied to the input before conversion, or a rewritten parsing routine (for example a regex or character loop) that only accumulates digits and ignores a leading `-`. Reviewing the commits that touched `parse_amount` for one of those patterns should confirm the cause quickly.",
+   "tokens_in": 952,
+   "tokens_out": 349
+  },
+  "8dd4bb932c811eb5f5610844": {
+   "model": "claude-sonnet-5-5",
+   "recorded_cost_usd": 0.011649,
+   "text": "The failure is almost certainly caused by a missing environment variable, not by the code change.\n\nThe failing test, tests/test_region.py::test_region, asserts that FIXTURE_REGION is set. Its own docstring says it needs that variable and fails when it is unset. The environment dump in the log shows only PATH, HOSTNAME, PYTEST_VERSION and PYTEST_CURRENT_TEST, so FIXTURE_REGION was never exported into the test container. Since `os.environ.get` returned None, the assertion fails.\n\nSeveral things support this reading:\n\n- The run failed 12 of 12 times, and the base commit also failed 12 of 12 times. A failure that is identical on base and head, and fully deterministic, points to the environment rather than to the head change.\n- The other four tests (add, mul, and the two parse tests) pass. They don't depend on external configuration, so the interpreter, pytest install and checkout are working.\n- The environment looks like a bare container. HOSTNAME is a container-style hash, and no project-specific variables are present.\n\nThe likely cause is that the CI job or container definition doesn't pass FIXTURE_REGION. It may have been dropped from the workflow's env block, the secrets or variables configuration, or the docker run or compose environment. A runner image rebuild that no longer bakes in a default is another possibility.\n\nTo fix it, set FIXTURE_REGION in the CI job's environment, or have the test skip or use a default when the variable is absent, depending on whether the variable is meant to be required. Once the variable is provided, the test should pass on both base and head.",
+   "tokens_in": 1298,
+   "tokens_out": 517
+  },
+  "af5b14ce777a066e696b5331": {
+   "model": "claude-sonnet-5-5",
+   "recorded_cost_usd": 0.009801,
+   "text": "The failing test, tests/test_timing.py::test_timing, looks flaky because its outcome depends on randomness rather than on the code under test. It seeds a random generator from the current clock time in nanoseconds and asserts that the first value drawn is at least 0.4. That assertion fails roughly 40% of the time by design, which matches the observed 5 failures in 12 runs. The log shows a draw of 0.3846 failing the threshold, and nothing in the code changed between runs to explain it. The other four tests (add, mul, and the two parse tests) passed, and the head commit passed at least once, so there is no sign of a real regression. The base commit was not rerun, which is reasonable since a pass on head already shows the test can succeed.\n\nQuarantining this test reduces risk in two ways. It stops a random, unrelated failure from blocking merges or training people to ignore red builds, which would hide real failures later. It also keeps the test visible and tracked instead of deleting it, so it can still run and report without gating, and someone can fix it by removing the clock seeding or making the assertion deterministic. The tradeoff is that while it is quarantined it cannot catch a genuine timing-related bug, so the quarantine should have an owner and a deadline for being fixed or removed.",
+   "tokens_in": 1217,
+   "tokens_out": 410
+  }
+ },
+ "by_template": {
+  "diagnose_regression": {
+   "model": "claude-sonnet-5-5",
+   "recorded_cost_usd": 0.008091,
+   "text": "The likely cause is that `parse_amount` now drops the sign of negative inputs, so `parse_amount(\"-7\")` returns 7 instead of -7. The evidence points to this directly: the failing assertion shows `7 == -7`, while `test_parse_plain` still passes, so unsigned inputs parse correctly and only the minus sign is lost. The failure is deterministic (12 of 12 runs on head, 0 of 12 on base), which fits a logic change rather than flakiness. The add and mul tests pass, so the problem is isolated to the parsing code.\n\nI can't see the actual diff between fd854271 and 23a13ec0, only the test output, so I can't name the exact line. The most probable culprits in that change are an `abs()` call added to the result, stripping or `lstrip(\"-\")` applied to the input before conversion, or a rewritten parsing routine (for example a regex or character loop) that only accumulates digits and ignores a leading `-`. Reviewing the commits that touched `parse_amount` for one of those patterns should confirm the cause quickly.",
+   "tokens_in": 952,
+   "tokens_out": 349
+  },
+  "explain_environment": {
+   "model": "claude-sonnet-5-5",
+   "recorded_cost_usd": 0.011649,
+   "text": "The failure is almost certainly caused by a missing environment variable, not by the code change.\n\nThe failing test, tests/test_region.py::test_region, asserts that FIXTURE_REGION is set. Its own docstring says it needs that variable and fails when it is unset. The environment dump in the log shows only PATH, HOSTNAME, PYTEST_VERSION and PYTEST_CURRENT_TEST, so FIXTURE_REGION was never exported into the test container. Since `os.environ.get` returned None, the assertion fails.\n\nSeveral things support this reading:\n\n- The run failed 12 of 12 times, and the base commit also failed 12 of 12 times. A failure that is identical on base and head, and fully deterministic, points to the environment rather than to the head change.\n- The other four tests (add, mul, and the two parse tests) pass. They don't depend on external configuration, so the interpreter, pytest install and checkout are working.\n- The environment looks like a bare container. HOSTNAME is a container-style hash, and no project-specific variables are present.\n\nThe likely cause is that the CI job or container definition doesn't pass FIXTURE_REGION. It may have been dropped from the workflow's env block, the secrets or variables configuration, or the docker run or compose environment. A runner image rebuild that no longer bakes in a default is another possibility.\n\nTo fix it, set FIXTURE_REGION in the CI job's environment, or have the test skip or use a default when the variable is absent, depending on whether the variable is meant to be required. Once the variable is provided, the test should pass on both base and head.",
+   "tokens_in": 1298,
+   "tokens_out": 517
+  },
+  "explain_flaky": {
+   "model": "claude-sonnet-5-5",
+   "recorded_cost_usd": 0.009801,
+   "text": "The failing test, tests/test_timing.py::test_timing, looks flaky because its outcome depends on randomness rather than on the code under test. It seeds a random generator from the current clock time in nanoseconds and asserts that the first value drawn is at least 0.4. That assertion fails roughly 40% of the time by design, which matches the observed 5 failures in 12 runs. The log shows a draw of 0.3846 failing the threshold, and nothing in the code changed between runs to explain it. The other four tests (add, mul, and the two parse tests) passed, and the head commit passed at least once, so there is no sign of a real regression. The base commit was not rerun, which is reasonable since a pass on head already shows the test can succeed.\n\nQuarantining this test reduces risk in two ways. It stops a random, unrelated failure from blocking merges or training people to ignore red builds, which would hide real failures later. It also keeps the test visible and tracked instead of deleting it, so it can still run and report without gating, and someone can fix it by removing the clock seeding or making the assertion deterministic. The tradeoff is that while it is quarantined it cannot catch a genuine timing-related bug, so the quarantine should have an owner and a deadline for being fixed or removed.",
+   "tokens_in": 1217,
+   "tokens_out": 410
+  }
+ }
+}

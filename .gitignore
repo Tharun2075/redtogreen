@@ -12,3 +12,4 @@ fixture/sample-repo.git/
 *.egg-info/
 dist/
 build/
+traces/
