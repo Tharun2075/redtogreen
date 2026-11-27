@@ -32,7 +32,7 @@ def from_local(repo: Path, head_ref: str, base_ref: str, cfg: Config, cancel: Ca
     res = None
     for _ in range(max(1, ci_attempts)):
         res = sandbox.run_tests(repo, head, [], cfg, cancel, run_id=run_id, backend=backend)
-        if res.failed or res.exit not in (0, 5):
+        if res.failed or res.exit not in (0, 5) or res.timed_out:
             break
     failing = sorted(set(res.failed))
     if not failing and res.exit not in (0, 5):

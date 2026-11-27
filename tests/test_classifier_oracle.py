@@ -32,8 +32,11 @@ def built(tmp_path_factory):
 
 @pytest.fixture(scope="module")
 def backend():
-    """Docker when it answers, else the weaker subprocess runner."""
-    return "docker" if sandbox.docker_available() else "subprocess"
+    """Docker when it answers (image built here), else the weaker subprocess runner."""
+    if sandbox.docker_available():
+        sandbox.ensure_image()
+        return "docker"
+    return "subprocess"
 
 
 def _git(repo: Path, *args: str) -> str:

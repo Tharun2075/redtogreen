@@ -1,5 +1,6 @@
 """T17: sandbox blocks network, mounts the repo read-only, enforces time caps and cancel."""
 
+import io
 import json
 import subprocess
 import threading
@@ -169,3 +170,16 @@ def test_cancel_removes_container(repo, image):
                           image=image, run_id="t17cancel")
     assert time.monotonic() - t0 < 4
     assert sandbox.list_running("t17cancel") == []
+
+
+def test_huge_output_is_bounded_and_keeps_the_summary():
+    """A ~10 MB log keeps its head (with the pytest summary) and tail, and drops the middle."""
+    summary = "=== short test summary info ===\nFAILED tests/test_a.py::test_a - boom\n"
+    raw = io.BytesIO((summary + "x" * 99 + "\n").encode() + b"y" * 10_000_000 + b"\nEND\n")
+    kept = sandbox._Bounded()
+    kept.drain(raw)
+    out = kept.text()
+    assert len(out) < sandbox.HEAD_KEEP + 2 * sandbox.TAIL_KEEP
+    assert "chars dropped by redtogreen" in out
+    assert out.endswith("END\n")
+    assert sandbox.parse_summary(out) == ([], ["tests/test_a.py::test_a"])

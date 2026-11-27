@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import codecs
 import io
 import os
 import re
@@ -23,6 +24,9 @@ RUNNER_IMAGE = "redtogreen-runner:py312"
 SUBPROCESS_WARNING = "weaker: network not blocked, no resource caps"
 TAIL_CHARS = 4000
 POLL_S = 0.2
+HEAD_KEEP = 262_144  # chars kept from the start of test output
+TAIL_KEEP = 65_536  # chars kept from the end
+READ_BYTES = 65_536
 TIMEOUT_EXIT = 124
 
 _SHA_RE = re.compile(r"^[0-9a-f]{7,40}$")
@@ -114,7 +118,7 @@ def _docker_argv(export: Path, name: str, run_id: str, image: str,
     """Build the docker run argv; never a shell string."""
     return [
         _docker(), "run", "--rm", "--name", name, "--label", f"redtogreen={run_id}",
-        "--network", "none", "--read-only",
+        "--network", "none", "--read-only", "--log-driver", "none",
         "--tmpfs", "/tmp:rw,size=64m", "--tmpfs", "/work:rw,size=128m",
         "--cpus", str(cfg.cpu), "--memory", f"{int(cfg.mem_mb)}m",
         "--pids-limit", str(int(cfg.pids)),
@@ -131,11 +135,53 @@ def _quiet(argv: list[str]) -> subprocess.CompletedProcess:
     return subprocess.run(argv, capture_output=True, text=True, timeout=30)
 
 
+class _Bounded:
+    """Keep the first HEAD_KEEP and last TAIL_KEEP chars of a stream, so a huge log cannot fill memory."""
+
+    def __init__(self, head: int = HEAD_KEEP, tail: int = TAIL_KEEP) -> None:
+        self.head, self.tail = head, tail
+        self.first: list[str] = []
+        self.first_len = 0
+        self.last = ""
+        self.dropped = 0
+        self.lock = threading.Lock()
+
+    def feed(self, chunk: str) -> None:
+        """Add one decoded chunk."""
+        with self.lock:
+            if self.first_len < self.head:
+                take = chunk[:self.head - self.first_len]
+                self.first.append(take)
+                self.first_len += len(take)
+                chunk = chunk[len(take):]
+            self.last += chunk
+            if len(self.last) > 2 * self.tail:
+                self.dropped += len(self.last) - self.tail
+                self.last = self.last[-self.tail:]
+
+    def drain(self, raw) -> None:
+        """Read a binary stream to EOF in small pieces and feed it."""
+        dec = codecs.getincrementaldecoder("utf-8")(errors="replace")
+        for block in iter(lambda: raw.read1(READ_BYTES), b""):
+            self.feed(dec.decode(block))
+        self.feed(dec.decode(b"", final=True))
+
+    def text(self) -> str:
+        """The kept output, with a note where the middle was dropped."""
+        with self.lock:
+            last, dropped = self.last, self.dropped
+            if len(last) > self.tail:
+                dropped += len(last) - self.tail
+                last = last[-self.tail:]
+            note = f"\n[... {dropped} chars dropped by redtogreen ...]\n" if dropped else ""
+            return "".join(self.first) + note + last
+
+
 def _supervise(proc: subprocess.Popen, timeout_s: float, cancel: CancelToken,
                on_timeout, on_cancel) -> tuple[str, bool]:
     """Wait for proc with a wall cap and cancel polling; return output and timed_out."""
-    chunks: list[str] = []
-    reader = threading.Thread(target=lambda: chunks.extend(proc.stdout), daemon=True)
+    kept = _Bounded()
+    reader = threading.Thread(target=kept.drain, args=(proc.stdout.buffer,), daemon=True)
     reader.start()
     deadline = time.monotonic() + timeout_s
     timed_out = False
@@ -152,7 +198,7 @@ def _supervise(proc: subprocess.Popen, timeout_s: float, cancel: CancelToken,
             break
         cancel.wait(POLL_S)
     reader.join(5)
-    return "".join(chunks), timed_out
+    return kept.text(), timed_out
 
 
 def _reap(proc: subprocess.Popen) -> None:
