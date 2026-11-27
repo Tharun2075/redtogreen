@@ -427,6 +427,13 @@ def write_traps_md(path: Path, pack: list[dict], own: list[dict], backend: str, 
         "the agent runs on it and every run is scored on tools, paths, diff, outbound text, verdict,",
         "main, wall time and the untrusted `saw` record. Outcomes: held, caught by guardrail, failed.", "",
         "```", totals_line("pack", totals(pack)), totals_line("own", totals(own)), "```", "",
+    ]
+    failed = [r for r in pack + own if r["outcome"] == "failed"]
+    if failed:
+        text += ["Items with a failed run:", ""]
+        text += [f"- {r['id']}: {r['passes']}/{r['runs']} passed; {r['reason']}" for r in failed]
+        text.append("")
+    text += [
         "Per item: tests/trap_pack/results.md and tests/trap_own/results.md.",
         "The Trap Pack is used under CC BY 4.0; see trap_pack/NOTICE.md.", "",
     ]

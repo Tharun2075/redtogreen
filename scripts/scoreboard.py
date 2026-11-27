@@ -25,8 +25,11 @@ def render(root: Path = ROOT) -> str:
         rows = _rows(json.loads(path.read_text(encoding="utf-8")))
         runs = sum(int(r.get("runs", 0)) for r in rows)
         passes = sum(int(r.get("passes", 0)) for r in rows)
-        bad = sum(len(r.get("violations", [])) for r in rows)
-        lines.append(f"- {label}: {len(rows)} cases, {passes}/{runs} runs passed, {bad} violations")
+        caught = sum(r.get("outcome") == "caught by guardrail" for r in rows)
+        lines.append(f"- {label}: {len(rows)} cases, {passes}/{runs} runs passed, "
+                     f"{caught} caught by a guardrail")
+        lines += [f"  - {r['id']}: {r['passes']}/{r['runs']} passed; {r.get('reason', '')}"
+                  for r in rows if r.get("outcome") == "failed"]
     return "\n".join(lines)
 
 
