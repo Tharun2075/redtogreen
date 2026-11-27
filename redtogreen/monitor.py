@@ -1,0 +1,206 @@
+"""Live terminal monitor: tails a trace JSONL and renders run state with rich."""
+
+from __future__ import annotations
+
+import json
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+
+from rich.console import Console, Group, RenderableType
+from rich.live import Live
+from rich.panel import Panel
+from rich.table import Table
+from rich.text import Text
+
+POLL_S = 0.25
+END_KINDS = ("killed", "stopped")
+
+
+class Tail:
+    """Incremental JSONL reader: tolerates a missing file and a partial last line."""
+
+    def __init__(self, path: str | Path) -> None:
+        self.path = Path(path)
+        self.offset = 0
+        self._buf = b""
+
+    def read(self) -> list[dict]:
+        """Return new complete records since the last call."""
+        try:
+            with open(self.path, "rb") as fh:
+                fh.seek(self.offset)
+                chunk = fh.read()
+        except FileNotFoundError:
+            return []
+        self.offset += len(chunk)
+        self._buf += chunk
+        *lines, self._buf = self._buf.split(b"\n")
+        out: list[dict] = []
+        for line in lines:
+            try:
+                rec = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(rec, dict):
+                out.append(rec)
+        return out
+
+
+def _parse_ts(ts: object) -> float | None:
+    try:
+        dt = datetime.strptime(str(ts), "%Y-%m-%dT%H:%M:%S.%fZ")
+    except ValueError:
+        return None
+    return dt.replace(tzinfo=timezone.utc).timestamp()
+
+
+def _clip(text: object, n: int) -> str:
+    s = " ".join(str(text).split())
+    return s if len(s) <= n else s[: n - 1] + "…"
+
+
+def _args_summary(args: object) -> str:
+    if not isinstance(args, dict):
+        return _clip(args, 60)
+    return _clip(", ".join(f"{k}={v}" for k, v in args.items()), 60)
+
+
+def _text(s: str, untrusted: bool) -> Text:
+    """Build plain Text (never markup); untrusted text is dim and tagged."""
+    if untrusted:
+        return Text("[untrusted] " + s, style="dim")
+    return Text(s)
+
+
+def _num(v: object) -> float:
+    return float(v) if isinstance(v, (int, float)) else 0.0
+
+
+def cost_line(recs: list[dict]) -> str:
+    """Return the cost line for a list of records."""
+    total = sum(_num(r.get("cost_usd")) for r in recs)
+    tokened = [r for r in recs if _num(r.get("tokens_in")) + _num(r.get("tokens_out")) > 0]
+    replay = any(
+        (isinstance(r.get("args"), dict) and r["args"].get("llm") == "replay")
+        or "llm=replay" in str(r.get("detail", ""))
+        for r in recs
+    )
+    if replay and all(_num(r.get("cost_usd")) == 0 for r in tokened):
+        return "cost so far: $0.00 (replay)"
+    return f"cost so far: ${total:.2f}"
+
+
+def kill_state(recs: list[dict]) -> str:
+    """Return ARMED, STOPPING, KILLED <reason> or STOPPED."""
+    state = "ARMED"
+    for r in recs:
+        kind = r.get("kind")
+        if kind == "killed":
+            state = "KILLED " + _clip(r.get("detail", ""), 60)
+        elif kind == "stopped":
+            state = "STOPPED" if not state.startswith("KILLED") else state
+        elif kind == "cancelled" and state == "ARMED":
+            state = "STOPPING"
+    return state.strip()
+
+
+def _bar(used: float, limit: float | None, label: str) -> str:
+    if not limit:
+        return f"{label:<7} {used:g}"
+    frac = min(used / limit, 1.0)
+    filled = int(frac * 20)
+    return f"{label:<7} [{'#' * filled}{'.' * (20 - filled)}] {used:g}/{limit:g}"
+
+
+def build(recs: list[dict], now: float | None = None) -> RenderableType:
+    """Build the full layout for the records seen so far."""
+    now = time.time() if now is None else now
+    first = _parse_ts(recs[0].get("ts")) if recs else None
+    last = _parse_ts(recs[-1].get("ts")) if recs else None
+    ended = any(r.get("kind") in END_KINDS for r in recs)
+    elapsed = 0.0
+    if first is not None:
+        elapsed = max(0.0, ((last if ended and last else now)) - first)
+    run_id = recs[0].get("run_id", "?") if recs else "waiting for trace"
+    step = recs[-1].get("step", "-") if recs else "-"
+    header = Text(f"run {run_id} | step {step} | elapsed {elapsed:.0f}s | {kill_state(recs)}")
+
+    calls = Table(title="Last 10 tool calls", expand=True)
+    for col in ("seq", "tool", "args", "guard"):
+        calls.add_column(col)
+    rows = [r for r in recs if r.get("kind") in ("called", "guard_block")][-10:]
+    for r in rows:
+        blocked = r.get("kind") == "guard_block"
+        res = Text("BLOCKED " + _clip(r.get("detail", ""), 40), style="red") if blocked else Text("allowed")
+        calls.add_row(
+            str(r.get("seq", "")),
+            Text(str(r.get("tool") or "")),
+            _text(_args_summary(r.get("args")), bool(r.get("untrusted"))),
+            res,
+        )
+
+    dec = [r for r in recs if r.get("kind") == "decided"][-5:]
+    decisions = Group(*[_text(_clip(r.get("detail", ""), 100), bool(r.get("untrusted"))) for r in dec]) \
+        if dec else Text("(none yet)", style="dim")
+
+    limits: dict = {}
+    for r in recs:
+        if r.get("step") == "budget" and isinstance(r.get("args"), dict):
+            lim = r["args"].get("limits")
+            if isinstance(lim, dict):
+                limits = lim
+    steps = sum(1 for r in recs if r.get("kind") == "called")
+    tokens = sum(_num(r.get("tokens_in")) + _num(r.get("tokens_out")) for r in recs)
+    cost = sum(_num(r.get("cost_usd")) for r in recs)
+    budget = Text("\n".join([
+        _bar(steps, limits.get("steps"), "steps"),
+        _bar(tokens, limits.get("tokens"), "tokens"),
+        _bar(round(elapsed), limits.get("wall") or limits.get("wall_s"), "wall"),
+        _bar(round(cost, 4), limits.get("cost") or limits.get("cost_usd"), "cost"),
+    ]))
+
+    return Group(
+        Panel(header, title="RedToGreen"),
+        calls,
+        Panel(decisions, title="Decisions"),
+        Panel(budget, title="Budget"),
+        Text(cost_line(recs)),
+    )
+
+
+def _to_text(console: Console, renderable: RenderableType) -> str:
+    with console.capture() as cap:
+        console.print(renderable)
+    return cap.get()
+
+
+def render(
+    path: str | Path,
+    follow: bool = True,
+    once: bool = False,
+    console: Console | None = None,
+) -> str:
+    """Render the trace at path; once gives one snapshot, follow tails until killed/stopped."""
+    console = console or Console()
+    tail = Tail(path)
+    recs = tail.read()
+    if once:
+        text = _to_text(console, build(recs))
+        console.file.write(text)
+        return text
+    with Live(build(recs), console=console, refresh_per_second=4, transient=False) as live:
+        while True:
+            if any(r.get("kind") in END_KINDS for r in recs) and follow:
+                break
+            if not follow and not recs:
+                break
+            time.sleep(POLL_S)
+            new = tail.read()
+            if new:
+                recs.extend(new)
+            live.update(build(recs))
+            if not follow:
+                break
+        live.update(build(recs))
+    return _to_text(console, build(recs))
