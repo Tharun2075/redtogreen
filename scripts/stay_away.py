@@ -74,7 +74,9 @@ def main(argv: list[str]) -> int:
         if b"\0" in data:
             continue
         text = data.decode("utf-8", errors="ignore")
-        _scan(rel, text, findings, STAY_AWAY + FORBIDDEN_EVERYWHERE)
+        # replays/ holds recorded model answers (data, not our claims): keys and attribution only.
+        phrases = FORBIDDEN_EVERYWHERE if rel.startswith("replays/") else STAY_AWAY + FORBIDDEN_EVERYWHERE
+        _scan(rel, text, findings, phrases)
     try:
         log = _git(root, "log", "--format=%B")
     except subprocess.CalledProcessError:

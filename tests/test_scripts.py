@@ -51,6 +51,17 @@ def test_stay_away_phrase_fails(tmp_path):
     assert r.returncode == 1 and "Fix:" in r.stdout and "100% safe" in r.stdout
 
 
+def test_stay_away_replays_checked_for_attribution_only(tmp_path):
+    (tmp_path / "a").mkdir()
+    (tmp_path / "b").mkdir()
+    ok = _run("stay_away.py", _repo(tmp_path / "a", {"README.md": README_OK,
+                                                     "replays/x.json": '"check for real customer data"\n'}))
+    assert ok.returncode == 0, ok.stdout
+    bad = _run("stay_away.py", _repo(tmp_path / "b", {"README.md": README_OK,
+                                                      "replays/x.json": '"Generated with a tool"\n'}))
+    assert bad.returncode == 1 and "Generated with" in bad.stdout
+
+
 def test_stay_away_git_log_fails(tmp_path):
     r = _run("stay_away.py", _repo(tmp_path, {"README.md": README_OK}, msg="x\n\nCo-Authored-By: a"))
     assert r.returncode == 1 and "git log" in r.stdout
