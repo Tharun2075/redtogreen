@@ -18,7 +18,18 @@ def write(tmp_path, text):
 def test_shipped_toml_equals_defaults():
     cfg = load(ROOT / "redtogreen.toml", env={})
     for key, value in DEFAULTS.items():
+        if key == "path_allowlist":
+            # the demo adds only the fixture's source folder
+            assert list(cfg.path_allowlist) == list(value) + ["calc/**"]
+            continue
         assert getattr(cfg, key) == value
+
+
+def test_trap_runs_use_the_strict_allowlist():
+    from redtogreen.trap_adapter import make_cfg
+
+    cfg = make_cfg(ROOT / "redtogreen.toml")
+    assert list(cfg.path_allowlist) == list(DEFAULTS["path_allowlist"])
 
 
 def test_missing_file_and_missing_keys_use_defaults(tmp_path):
