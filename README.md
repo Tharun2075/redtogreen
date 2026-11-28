@@ -43,6 +43,9 @@ git push -q ../sample-repo.git HEAD:scenario/hands-off
 ```
 The first pane shows the push, the run and the draft PR it opened. Each push gets a trace record (step `trigger`) with the branch, old sha and new sha.
 
+## Reverting a regression
+When bisect names the commit that broke a test, RedToGreen builds a revert of that one commit on its own branch, reruns the failing tests 3 times and the full suite once, and opens a draft PR only if all of it is green. A merge commit, a conflict, a CI or test-config file, a file off the allowlist or a large diff goes to a human instead.
+
 ## What is live vs replayed
 Replay swaps only the model call. The sandbox, classifier, bisect, guard and forge run live every time.
 

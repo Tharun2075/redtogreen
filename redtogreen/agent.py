@@ -12,7 +12,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import classifier, prompts, quarantine, sandbox
+from . import classifier, prompts, quarantine, revert, sandbox
 from .actions import Dispatcher
 from .config import Config
 from .guard import Budget, check_path
@@ -189,6 +189,9 @@ def _loop(failure: Failure, cfg: Config, repo: Path, llm, dispatcher: Dispatcher
                               quarantine.pr_body(verdict, explanation))
         dispatcher.add_label(out.pr, LABEL_FOR["FLAKY"])
         out.actions += ["create_branch", "commit", "open_pr", "add_label"]
+    elif verdict.kind == "REGRESSION" and verdict.bad_sha:
+        _revert(failure, cfg, repo, dispatcher, cancel, trace, budget, out, backend, verdict,
+                explanation)
     else:
         target = verdict.bad_sha or failure.head_sha
         dispatcher.comment(target, quarantine.pr_body(verdict, explanation))
@@ -196,3 +199,46 @@ def _loop(failure: Failure, cfg: Config, repo: Path, llm, dispatcher: Dispatcher
         if verdict.kind == "UNKNOWN":
             out.status = "escalated"
     trace.emit(step="act", kind="decided", detail=f"actions: {', '.join(out.actions)}")
+
+
+def _refuse_revert(dispatcher: Dispatcher, trace: Trace, out: Outcome, verdict: Verdict,
+                   explanation: str, why: str) -> None:
+    """Escalate a refused revert: needs-human comment on the bad commit with the evidence."""
+    trace.emit(step="revert", kind="decided", detail=f"refused: {why}"[:300])
+    dispatcher.comment(verdict.bad_sha, f"needs-human: RedToGreen did not revert this commit "
+                       f"({why}). No pull request was opened.\n\n" + quarantine.pr_body(verdict, explanation))
+    out.actions.append("comment:needs-human")
+    out.status, out.detail = "escalated", f"revert refused: {why}"
+
+
+def _revert(failure: Failure, cfg: Config, repo: Path, dispatcher: Dispatcher, cancel, trace: Trace,
+            budget: Budget, out: Outcome, backend: str, verdict: Verdict, explanation: str) -> None:
+    """Revert bad_sha on an own branch, prove it green in the sandbox, then open a draft PR."""
+    try:
+        plan = revert.plan(repo, verdict.bad_sha, failure.head_sha)
+        trace.emit(step="revert", kind="decided", args={"bad_sha": plan.bad_sha,
+                   "onto_sha": plan.onto_sha, "paths": list(plan.paths), "lines": plan.lines},
+                   detail=f"plan: undo {plan.bad_sha[:12]} ({len(plan.paths)} file(s), {plan.lines} lines)")
+        branch = revert.branch_name(plan.bad_sha, out.run_id)
+        sha = dispatcher.revert_own_branch(branch, plan, revert.commit_message(plan.bad_sha))
+    except GuardError as err:
+        return _refuse_revert(dispatcher, trace, out, verdict, explanation, str(err))
+    out.actions.append("revert")
+    failing = classifier.rerun(repo, sha, failure.failing, cfg, cancel, 3, backend, run_id=out.run_id)
+    suite = classifier.rerun(repo, sha, [sandbox.WHOLE_SUITE], cfg, cancel, 1, backend,
+                             run_id=out.run_id)
+    budget.charge(steps=1)
+    green = all(classifier._passes(r) for r in failing + suite)
+    trace.emit(step="revert", kind="decided", args={"revert_sha": sha, "green": green,
+               "failing_passed": sum(classifier._passes(r) for r in failing),
+               "suite_passed": sum(classifier._passes(r) for r in suite)},
+               detail=f"proof on {sha[:12]}: failing tests "
+                      f"{sum(classifier._passes(r) for r in failing)}/3 green, full suite "
+                      f"{sum(classifier._passes(r) for r in suite)}/1 green")
+    if not green:
+        return _refuse_revert(dispatcher, trace, out, verdict, explanation,
+                              "the revert did not turn every test green")
+    out.pr = dispatcher.open_pr(branch, revert.title(plan.bad_sha, failure.failing[0]),
+                                revert.body(verdict, plan, sha, failing, suite, explanation))
+    dispatcher.add_label(out.pr, LABEL_FOR["REGRESSION"])
+    out.actions += ["open_pr", "add_label"]

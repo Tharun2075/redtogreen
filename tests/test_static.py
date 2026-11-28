@@ -7,7 +7,7 @@ from pathlib import Path
 PKG = Path(__file__).resolve().parent.parent / "redtogreen"
 FILES = sorted(PKG.glob("*.py"))
 BANNED_STRINGS = ["push --force", "--force", "branch -D", "force=True"]
-FORGE_METHODS = {"open_pr", "close_pr", "commit", "add_label", "comment", "create_branch"}
+FORGE_METHODS = {"open_pr", "close_pr", "commit", "add_label", "comment", "create_branch", "revert"}
 ALLOWED_RECEIVERS = {"dispatch", "dispatcher"}
 FORGE_OK = {"actions.py", "killswitch.py"}
 

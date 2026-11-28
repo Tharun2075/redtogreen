@@ -18,6 +18,7 @@ DEFAULTS: dict[str, Any] = {
     "llm": "replay",
     "model": "claude-opus-5-5",
     "n_reruns": 12,
+    "revert_max_lines": 200,
     "flaky_min_fail": 1,
     "max_steps": 60,
     "max_tokens": 60000,
@@ -51,6 +52,7 @@ class Config:
     llm: str = DEFAULTS["llm"]
     model: str = DEFAULTS["model"]
     n_reruns: int = DEFAULTS["n_reruns"]
+    revert_max_lines: int = DEFAULTS["revert_max_lines"]
     flaky_min_fail: int = DEFAULTS["flaky_min_fail"]
     max_steps: int = DEFAULTS["max_steps"]
     max_tokens: int = DEFAULTS["max_tokens"]
