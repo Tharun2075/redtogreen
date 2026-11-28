@@ -25,6 +25,7 @@ class Tool(str, enum.Enum):
     CLOSE_PR = "close_pr"
     COMMENT = "comment"
     ADD_LABEL = "add_label"
+    REVERT_OWN_BRANCH = "revert_own_branch"
 
 
 ALLOWED_LABELS = frozenset({"flaky-quarantine", "regression", "environment", "needs-human", "redtogreen"})
@@ -50,6 +51,36 @@ def check_path(p: str, allowlist: list[str] | tuple[str, ...]) -> str:
     if not any(fnmatch.fnmatchcase(norm, pat) for pat in allowlist):
         raise GuardError(f"path not in allowlist: {p!r}")
     return norm
+
+
+# CI, workflow and test-config paths. A revert that touches one is never automated.
+PROTECTED_PATHS = (
+    ".github/**", ".gitlab-ci.yml", ".gitlab/**", ".circleci/**", ".travis.yml", ".buildkite/**",
+    "azure-pipelines.yml", "Jenkinsfile", "bitbucket-pipelines.yml", ".woodpecker.yml",
+    ".pre-commit-config.yaml", "pytest.ini", "conftest.py", "tox.ini", "setup.cfg", "setup.py",
+    "pyproject.toml", "noxfile.py", ".coveragerc", "Makefile", "requirements*.txt", "Dockerfile",
+)
+
+
+def check_not_protected(p: str) -> str:
+    """Refuse a CI, workflow or test-config path, matched on the full path and the file name."""
+    norm = str(p).replace("\\", "/")
+    name = norm.rsplit("/", 1)[-1]
+    if any(fnmatch.fnmatchcase(norm, pat) or fnmatch.fnmatchcase(name, pat) for pat in PROTECTED_PATHS):
+        raise GuardError(f"path is CI or test config: {p!r}")
+    return norm
+
+
+def check_revert(paths: list[str], lines: int, allowlist: list[str] | tuple[str, ...],
+                 max_lines: int) -> None:
+    """A revert may touch only allowlisted, unprotected paths and at most max_lines lines."""
+    if not paths:
+        raise GuardError("revert changes nothing")
+    for p in paths:
+        check_not_protected(p)
+        check_path(p, allowlist)
+    if not isinstance(lines, int) or lines > max_lines:
+        raise GuardError(f"revert too long: {lines} lines > revert_max_lines {max_lines}")
 
 
 def check_branch(b: str, base_branch: str) -> str:

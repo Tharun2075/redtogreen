@@ -113,6 +113,37 @@ class LocalForge:
         self._git("push", "--quiet", "origin", f"{sha}:refs/heads/{branch}", cwd=work)
         return sha
 
+    def revert(self, branch: str, bad_sha: str, onto_sha: str, msg: str,
+               paths: tuple[str, ...]) -> str:
+        """Push a new own branch holding one commit that undoes bad_sha on top of onto_sha.
+
+        Index-only: merge-tree computes the reverted tree in the object store, so no file is
+        written and the original branch is never moved. A conflict, a merge commit or a tree
+        that differs from the planned paths is refused.
+        """
+        check_branch(branch, self.base_branch)
+        if self._ref_sha(branch) is not None:
+            raise GuardError(f"branch exists: {branch!r}")
+        work = self._clone()
+        self._git("fetch", "--quiet", "origin", cwd=work)
+        bad = self._git("rev-parse", "--verify", f"{bad_sha}^{{commit}}", cwd=work)
+        onto = self._git("rev-parse", "--verify", f"{onto_sha}^{{commit}}", cwd=work)
+        parents = self._git("rev-list", "--parents", "-n", "1", bad, cwd=work).split()[1:]
+        if len(parents) != 1:
+            raise GuardError(f"bad commit {bad[:12]} is a merge or root commit")
+        try:
+            tree = self._git("merge-tree", "--write-tree", "--messages", "--merge-base", bad,
+                             onto, parents[0], cwd=work).split()[0]
+        except RuntimeError as err:
+            raise GuardError(f"revert conflicts: {str(err)[-160:]}") from None
+        sha = self._git("commit-tree", tree, "-p", onto, "-m", msg, cwd=work)
+        touched = self._git("diff-tree", "-r", "--no-renames", "--name-only", "-z", onto, sha,
+                            cwd=work).split("\0")
+        if sorted(t for t in touched if t) != sorted(paths):
+            raise GuardError("revert changes other paths than planned")
+        self._git("push", "--quiet", "origin", f"{sha}:refs/heads/{branch}", cwd=work)
+        return sha
+
     def open_pr(self, branch: str, title: str, body: str, draft: bool = True) -> str:
         """Record a PR for an existing own branch; return its id PR-n."""
         check_branch(branch, self.base_branch)

@@ -17,7 +17,7 @@ The model never chooses a tool, branch, path or label. Code picks them. The mode
 - S9 Stopping twice is harmless and a heartbeat file proves the watcher is alive - `redtogreen/killswitch.py:106` - test `tests/test_kill.py::test_heartbeat_written`
 - S10 Hard caps on steps, tokens, wall time and cost stop the run - `redtogreen/guard.py:159` - test `tests/test_caps.py::test_cap_breach_stops_run`
 - S11 A model cost over the cap kills the run - `redtogreen/guard.py:176` - test `tests/test_caps.py::test_llm_charge_over_cap_kills`
-- S12 Only the six tools of the Tool enum exist - `redtogreen/guard.py:33` - test `tests/test_guard.py::test_tool_enum_only`
+- S12 Only the seven tools of the Tool enum exist - `redtogreen/guard.py:34` - test `tests/test_guard.py::test_tool_enum_only`
 - S13 The forge never creates or pushes the base branch - `redtogreen/forge_local.py:88` - test `tests/test_forge_local.py::test_branch_main_refused`
 - S14 A branch refusal is traced as a guard block - `redtogreen/actions.py:89` - test `tests/test_actions.py::test_branch_main_refused_and_traced`
 - S15 An existing branch is never moved and commits are fast-forward only - `redtogreen/forge_local.py:113` - test `tests/test_forge_local.py::test_commit_on_own_branch_and_main_unchanged`
@@ -42,3 +42,10 @@ The model never chooses a tool, branch, path or label. Code picks them. The mode
 - S34 The agent code never names the sealed trap answers - `tests/test_static.py:90` - test `tests/test_static.py::test_agent_never_reads_trap_answers`
 - S35 Without Docker the run stops instead of falling back silently - `redtogreen/cli.py:26` - test `tests/test_safety.py::test_backend_fails_closed_without_docker`
 - S36 Test results come only from a junit file pytest writes at a random path we choose, and must agree with the exit code; printed PASSED lines, planted files or a missing file make every requested test count as failed - `redtogreen/sandbox.py:165` - test `tests/test_sandbox.py::test_forged_results_are_ignored`
+- S37 A revert never runs on a merge commit; it escalates to a human instead - `redtogreen/revert.py:54` - test `tests/test_revert.py::test_merge_commit_escalates`
+- S38 A revert that conflicts is built in the object store only, writes no ref and escalates - `redtogreen/forge_local.py:138` - test `tests/test_revert.py::test_conflicting_revert_escalates`
+- S39 A revert may touch only allowlisted paths - `redtogreen/guard.py:81` - test `tests/test_revert.py::test_path_outside_allowlist_escalates`
+- S40 A revert that touches a CI, workflow or test-config path is never automated - `redtogreen/guard.py:65` - test `tests/test_revert.py::test_protected_path_escalates`
+- S41 A revert longer than revert_max_lines (default 200) escalates - `redtogreen/guard.py:82` - test `tests/test_revert.py::test_line_cap_escalates`
+- S42 A revert PR opens only after the failing tests pass 3 of 3 and the full suite passes on the revert commit; the original branch never moves - `redtogreen/agent.py:231` - test `tests/test_revert.py::test_revert_that_breaks_another_test_escalates`
+- S43 The revert branch, title and sha come from bisect and code, never from model text - `redtogreen/revert.py:69` - test `tests/test_revert.py::test_model_text_cannot_steer_revert`

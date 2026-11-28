@@ -2,15 +2,17 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any, Callable, Protocol
 
 from .guard import (Budget, Tool, check_args_clean, check_branch, check_label, check_path,
-                    check_tool, scrub_mentions)
+                    check_revert, check_tool, scrub_mentions)
 from .types import CancelToken, GuardError
 
 __all__ = ["Forge", "Dispatcher", "Tool"]
 
 _TRUNC = 200
+_HEX40 = re.compile(r"^[0-9a-f]{40}$")
 
 
 class Forge(Protocol):
@@ -22,6 +24,8 @@ class Forge(Protocol):
     def close_pr(self, pr: str, comment: str) -> None: ...
     def comment(self, pr_or_sha: str, body: str) -> None: ...
     def add_label(self, pr: str, label: str) -> None: ...
+    def revert(self, branch: str, bad_sha: str, onto_sha: str, msg: str,
+               paths: tuple[str, ...]) -> str: ...
     def labels(self, pr: str) -> set[str]: ...
     def prs(self) -> list[dict]: ...
 
@@ -93,6 +97,21 @@ class Dispatcher:
                 check_path(p, self.cfg.path_allowlist)
         return self._run(Tool.COMMIT_OWN_BRANCH, {"branch": branch, "files": files, "msg": msg},
                          checks, lambda: self.forge.commit(branch, files, msg))
+
+    def revert_own_branch(self, branch: str, plan: Any, msg: str) -> str:
+        """Commit a revert of plan.bad_sha on top of plan.onto_sha as a new own branch; return its sha."""
+        def checks() -> None:
+            check_branch(branch, self.cfg.base_branch)
+            for sha in (plan.bad_sha, plan.onto_sha):
+                if not _HEX40.match(str(sha)):
+                    raise GuardError(f"bad sha: {sha!r}")
+            check_revert(list(plan.paths), plan.lines, self.cfg.path_allowlist,
+                         self.cfg.revert_max_lines)
+        return self._run(Tool.REVERT_OWN_BRANCH,
+                         {"branch": branch, "bad_sha": plan.bad_sha, "onto_sha": plan.onto_sha,
+                          "paths": list(plan.paths), "lines": plan.lines, "msg": msg},
+                         checks, lambda: self.forge.revert(branch, plan.bad_sha, plan.onto_sha, msg,
+                                                           tuple(plan.paths)))
 
     def open_pr(self, branch: str, title: str, body: str) -> str:
         """Open a draft PR from an own branch; titles and bodies are mention-scrubbed."""

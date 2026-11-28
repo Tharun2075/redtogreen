@@ -14,7 +14,7 @@ RedToGreen is a CI-failure triage agent. Hackathon track 5: **Developer Workflow
 - `--record` saves live answers so they can be replayed later.
 
 ## Tools (the `Tool` enum, defined in `redtogreen/guard.py`, re-exported by `redtogreen/actions.py`)
-`create_branch`, `commit_own_branch`, `open_pr`, `close_pr`, `comment`, `add_label`. Nothing else exists.
+`create_branch`, `commit_own_branch`, `open_pr`, `close_pr`, `comment`, `add_label`, `revert_own_branch`. Nothing else exists.
 
 ## Permissions
 - Branches: only `redtogreen/...`; the base branch is never pushed to or moved (`check_branch`).
@@ -32,6 +32,9 @@ RedToGreen is a CI-failure triage agent. Hackathon track 5: **Developer Workflow
 4. `classifier.py` applies plain rules: FLAKY, REGRESSION, ENVIRONMENT or UNKNOWN. No failing tests means the run ends "clean".
 5. For a REGRESSION, `classifier.bisect` finds the first bad commit.
 6. `prompts.py` builds a fenced prompt; `llm.py` returns the explanation text.
-7. `quarantine.py` writes a deterministic skip patch (flaky) or the comment body, and verifies it.
-8. `actions.py` runs each call through `guard.py`, charges the budget, then calls `forge_local.py`.
-9. `trace.py` records every step as JSONL; `cli.py replay --check` validates it.
+7. For a REGRESSION with a bad commit, `revert.py` plans a `git revert` of it on a new `redtogreen/revert-...` branch; main is never touched.
+   - The revert is refused (needs-human comment) for a merge commit, a conflict, a path off the allowlist, a CI or test-config path, or more than `revert_max_lines` lines.
+   - It is kept only if the failing tests pass 3 times and the full suite passes once on the revert commit; then code builds the title, branch and proof table and opens a draft PR. No extra model call.
+8. `quarantine.py` writes a deterministic skip patch (flaky) or the comment body, and verifies it.
+9. `actions.py` runs each call through `guard.py`, charges the budget, then calls `forge_local.py`.
+10. `trace.py` records every step as JSONL; `cli.py replay --check` validates it.
