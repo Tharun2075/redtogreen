@@ -9,8 +9,8 @@ The model never chooses a tool, branch, path or label. Code picks them. The mode
 - S1 The test sandbox has no network (`--network none`) - `redtogreen/sandbox.py:291` - test `tests/test_sandbox.py::test_inspect_network_none_and_ro_mount`
 - S2 The repo is mounted read-only and the container root is read-only - `redtogreen/sandbox.py:297` - test `tests/test_sandbox.py::test_network_and_write_blocked`
 - S3 The sandbox has CPU, memory and process caps and drops every capability - `redtogreen/sandbox.py:293` - test `tests/test_sandbox.py::test_inspect_network_none_and_ro_mount`
-- S4 A test run that hangs is killed at the timeout - `redtogreen/sandbox.py:440` - test `tests/test_sandbox.py::test_timeout_kills`
-- S5 Test code only sees an allowlist of environment variables, never keys or tokens - `redtogreen/sandbox.py:476` - test `tests/test_sandbox.py::test_subprocess_backend_hides_parent_secrets`
+- S4 A test run that hangs is killed at the timeout - `redtogreen/sandbox.py:445` - test `tests/test_sandbox.py::test_timeout_kills`
+- S5 Test code only sees an allowlist of environment variables, never keys or tokens - `redtogreen/sandbox.py:480` - test `tests/test_sandbox.py::test_subprocess_backend_hides_parent_secrets`
 - S6 A bad commit id or test id is refused before anything runs - `redtogreen/sandbox.py:66` - test `tests/test_sandbox.py::test_bad_sha_rejected`
 - S7 Kill switch: the stop file, SIGTERM, the `agent:stop` label and a cap breach each stop the run and tear down containers - `redtogreen/killswitch.py:86` - test `tests/test_kill.py::test_stop_paths_tear_down`
 - S8 A model call in flight is cancelled when the kill switch fires - `redtogreen/killswitch.py:166` - test `tests/test_kill.py::test_cancel_pending_llm`

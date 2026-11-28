@@ -280,14 +280,14 @@ def _timed_out_failures(xml_path, tests: list[str], read) -> list[str]:
 
 def _docker_argv(export: Path, name: str, run_id: str, image: str, tests: list[str],
                  cfg: Config, volume: str, xml_name: str) -> list[str]:
-    """Build the docker run argv; never a shell string.
+    """Build the docker create argv; never a shell string.
 
     The size-capped results volume is mounted read-write at a random path, the only writable
     mount besides tmpfs, and pytest writes its junit file there under a random name.
     """
     res_mount = f"/rtg-{secrets.token_hex(8)}"
     return [
-        _docker(), "run", "--rm", "--name", name, "--label", f"redtogreen={run_id}",
+        _docker(), "create", "--rm", "--name", name, "--label", f"redtogreen={run_id}",
         "--network", "none", "--read-only", "--log-driver", "none",
         "--tmpfs", "/tmp:rw,size=64m", "--tmpfs", "/work:rw,size=128m",
         "--cpus", str(cfg.cpu), "--memory", f"{int(cfg.mem_mb)}m",
@@ -427,15 +427,18 @@ def run_tests(repo: Path, sha: str, tests: list[str], cfg: Config, cancel: Cance
             for step in _store_argvs(docker, volume, holder, run_id, image,
                                      cfg.test_timeout_s + 300):
                 subprocess.run(step, capture_output=True, check=True, timeout=60)
+            # Create first, then start: a cancel that lands while `docker run` is still
+            # creating kills only the client, and the daemon leaves a 'Created' container.
             argv = _docker_argv(export, name, run_id, image, tests, cfg, volume, xml_name)
-            proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                    stdin=subprocess.DEVNULL, text=True, errors="replace")
+            subprocess.run(argv, capture_output=True, check=True, timeout=60)
+            proc = subprocess.Popen([docker, "start", "-a", name], stdout=subprocess.PIPE,
+                                    stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                                    text=True, errors="replace")
 
             def on_cancel() -> None:
                 _quiet([docker, "rm", "-f", name])
                 proc.kill()
                 proc.wait(5)
-                _quiet([docker, "rm", "-f", name])
 
             out, timed_out = _supervise(
                 proc, cfg.test_timeout_s, cancel,
@@ -459,6 +462,7 @@ def run_tests(repo: Path, sha: str, tests: list[str], cfg: Config, cancel: Cance
                                                tests)
     finally:
         if backend == "docker":
+            _quiet([docker, "rm", "-f", name])  # created but never started, on any path
             _drop_store(docker, holder, volume)
         shutil.rmtree(export, ignore_errors=True)
         shutil.rmtree(res_outer, ignore_errors=True)
