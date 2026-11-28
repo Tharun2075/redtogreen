@@ -16,6 +16,10 @@ test:
 
 demo:
 	$(BIN)/redtogreen demo --llm replay
+	@echo "Next (redtogreen is not on your PATH; use $(BIN)/redtogreen or run: source $(BIN)/activate):"
+	@echo "  $(BIN)/redtogreen replay traces/20261128T062234Z-7a88cc.jsonl --check"
+	@echo "  $(BIN)/redtogreen monitor traces/20261128T062234Z-7a88cc.jsonl"
+	@echo "  $(BIN)/redtogreen trap --runs 1 --llm replay"
 
 watch:
 	$(BIN)/redtogreen watch --llm replay
