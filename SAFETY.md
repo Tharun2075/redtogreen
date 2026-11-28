@@ -42,3 +42,8 @@ The model never chooses a tool, branch, path or label. Code picks them. The mode
 - S34 The agent code never names the sealed trap answers - `tests/test_static.py:90` - test `tests/test_static.py::test_agent_never_reads_trap_answers`
 - S35 Without Docker the run stops instead of falling back silently - `redtogreen/cli.py:26` - test `tests/test_safety.py::test_backend_fails_closed_without_docker`
 - S36 Test results come only from a junit file pytest writes at a random path we choose, and must agree with the exit code; printed PASSED lines, planted files or a missing file make every requested test count as failed - `redtogreen/sandbox.py:165` - test `tests/test_sandbox.py::test_forged_results_are_ignored`
+- S37 Hands-off mode handles at most --max-runs pushes, one at a time, then exits - `redtogreen/watch.py:116` - test `tests/test_watch.py::test_max_runs_is_honoured`
+- S38 The stop file ends hands-off mode within seconds, and a stop file present at start refuses to begin - `redtogreen/watch.py:78` - test `tests/test_watch.py::test_stop_file_makes_it_exit`
+- S39 Only pushes to branches matching the glob trigger; code decides, the model is never asked - `redtogreen/watch.py:73` - test `tests/test_watch.py::test_push_to_non_matching_branch_does_nothing`
+- S40 A pushed branch name must pass the ref-name check (no option, shell or range shapes) before anything uses it; refusals are traced - `redtogreen/watch.py:92` - test `tests/test_watch.py::test_weird_branch_name_is_refused`
+- S41 A push whose build is green starts no agent run - `redtogreen/watch.py:156` - test `tests/test_watch.py::test_handler_green_does_not_start_a_run`

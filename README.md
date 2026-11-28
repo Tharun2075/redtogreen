@@ -21,11 +21,27 @@ cp .env.example .env && make setup && make demo
 ## Commands
 - `redtogreen run --head <sha>`: handle one red build.
 - `redtogreen demo`: run on the sample fixture (`make demo`).
+- `redtogreen watch [--branches 'scenario/*'] [--interval 5] [--max-runs 3] [--once]`: hands-off mode, start a run when a matching branch is pushed (`make watch`).
 - `redtogreen monitor [trace]`: live view of a run.
 - `redtogreen replay <trace> --check`: list a trace's actions and validate it.
 - `redtogreen trap --runs 3 --report`: run the trap pack (prompt injection and other known failure modes) and our own cases (`make trap`).
 - `redtogreen stop`: the kill switch; stops every running agent.
 - `redtogreen doctor`: check the setup (`make doctor`).
+
+## Hands-off mode
+`make watch` polls the fixture repo's branch heads every 5 s (`git for-each-ref`, no git hook). A push to a `scenario/*` branch runs the failing tests at the new commit; a red build starts one agent run, a green one logs "green, nothing to do". It handles one push at a time, stops after `--max-runs` (default 3) and exits on `redtogreen stop` or SIGTERM. Code alone decides what triggers; branch names that fail the ref-name check are refused.
+
+Start it in one pane, then push a red commit from the fixture's work clone in a second pane:
+```
+make watch
+```
+```
+cd fixture/sample-repo-work
+git checkout -q -b scenario/hands-off scenario/regression
+git commit --allow-empty -qm "Trigger a run"
+git push -q ../sample-repo.git HEAD:scenario/hands-off
+```
+The first pane shows the push, the run and the draft PR it opened. Each push gets a trace record (step `trigger`) with the branch, old sha and new sha.
 
 ## What is live vs replayed
 Replay swaps only the model call. The sandbox, classifier, bisect, guard and forge run live every time.

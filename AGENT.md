@@ -35,3 +35,6 @@ RedToGreen is a CI-failure triage agent. Hackathon track 5: **Developer Workflow
 7. `quarantine.py` writes a deterministic skip patch (flaky) or the comment body, and verifies it.
 8. `actions.py` runs each call through `guard.py`, charges the budget, then calls `forge_local.py`.
 9. `trace.py` records every step as JSONL; `cli.py replay --check` validates it.
+
+Hands-off mode (`redtogreen watch`, `redtogreen/watch.py`): code polls branch heads with `git for-each-ref`; a push to a matching, validly named branch runs step 1 at the new commit and, if red, one loop as above. The model never decides what triggers.
+At most `--max-runs` runs, one at a time; the stop file and SIGTERM end it, and each push is traced (step `trigger`: branch, old sha, new sha).

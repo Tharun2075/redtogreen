@@ -2,7 +2,7 @@ PY ?= python3
 VENV ?= .venv
 BIN = $(VENV)/bin
 
-.PHONY: setup hooks test demo trap doctor
+.PHONY: setup hooks test demo watch trap doctor
 setup: hooks
 	$(PY) -m venv $(VENV)
 	$(BIN)/pip install -q -e '.[dev]'
@@ -16,6 +16,9 @@ test:
 
 demo:
 	$(BIN)/redtogreen demo --llm replay
+
+watch:
+	$(BIN)/redtogreen watch --llm replay
 
 trap:
 	$(BIN)/redtogreen trap --runs 3 --report
