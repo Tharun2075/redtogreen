@@ -58,6 +58,9 @@ The revert of `c35399f884` (1 file, `calc/ops.py`, 2 lines) sits on branch `redt
 
 The PR number counts up across runs on the same fixture; PR-1 is from a fresh fixture.
 
+## GitHub mode (optional)
+Local stays the default. GitHub mode turns on only when all three hold: `mode = "github"` in the config, `GITHUB_TOKEN` in the environment, and `github_repo = "github:<owner>/<name>"` listed in `allowed_repos`. Then `redtogreen --config <file> watch --github` polls that repo's completed Actions runs; a new failed run on a watched branch starts one agent run. The sandbox and bisect read a local bare mirror under `.forge/github/`, refreshed after each push. On GitHub the agent only appends: it pushes new `redtogreen/` branches, opens draft PRs, and adds comments and allowed labels. It never merges, force-pushes, pushes the base branch or deletes a branch. The token goes to git through the environment, never argv, and is scrubbed from every error. HTTP calls time out after 10 s, and writes are never retried. Runs from forks are ignored.
+
 ## What is live vs replayed
 Replay swaps only the model call. The sandbox, classifier, bisect, guard and forge run live every time.
 
@@ -96,7 +99,7 @@ Check any of them offline, with no key: `redtogreen replay traces/<id>.jsonl --c
 ## Known limitations
 - The subprocess backend (`--backend subprocess`) is weaker than Docker; it is used only when asked for by name.
 - The subprocess backend has no write cap on its results folder: test code can fill the host disk until the timeout stops it. Docker caps that folder at 4 MB.
-- Local forge only; GitHub mode is not enabled in this release.
+- GitHub mode is opt-in and works on one allowlisted repo; local stays the default.
 - Flaky detection is statistical: with 12 reruns there is about a 0.2% chance that a test failing 40% of the time passes all of them.
 - The base commit is rerun only when the head fails every run.
 - Test code runs inside the same pytest process that writes the results file, so with deliberate effort it could still forge a result; the random results path and the exit-code agreement check raise the bar but do not close it.

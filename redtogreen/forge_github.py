@@ -86,6 +86,7 @@ class GitHubForge(LocalForge):
         self.url = f"{WEB}/{self.slug}.git"
         self._work: Path | None = None
         self._lock = None
+        self.mirror: Path | None = None  # local bare copy the sandbox reads; refreshed after each push
 
     def __repr__(self) -> str:
         return f"GitHubForge({self.spec!r})"
@@ -134,17 +135,24 @@ class GitHubForge(LocalForge):
         """Create a new own branch on GitHub at from_sha; an existing branch is never moved."""
         self._check()
         super().create_branch(name, from_sha)
+        self._sync()
 
     def commit(self, branch: str, files: dict[str, bytes], msg: str) -> str:
         """Commit files on top of an own branch and push (fast-forward only); return the sha."""
         self._check()
-        return super().commit(branch, files, msg)
+        return self._sync(super().commit(branch, files, msg))
 
     def revert(self, branch: str, bad_sha: str, onto_sha: str, msg: str,
                paths: tuple[str, ...], allowlist: list[str] | tuple[str, ...]) -> str:
         """Push a new own branch holding one commit that undoes bad_sha (see LocalForge.revert)."""
         self._check()
-        return super().revert(branch, bad_sha, onto_sha, msg, paths, allowlist)
+        return self._sync(super().revert(branch, bad_sha, onto_sha, msg, paths, allowlist))
+
+    def _sync(self, sha: str = "") -> str:
+        """After a push, bring the local mirror up to date so the sandbox can read the new commit."""
+        if self.mirror is not None:
+            self.fetch_mirror(self.mirror)
+        return sha
 
     # REST
 

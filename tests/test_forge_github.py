@@ -238,3 +238,37 @@ def test_watch_ignores_green_and_old_failures(tmp_path) -> None:
     time.sleep(1.0)
     _finish(th, tr, cfg)
     assert calls == []
+
+
+@pytest.mark.parametrize("kw, why", [
+    ({"mode": "local"}, "mode"),
+    ({"has_github_token": False}, "GITHUB_TOKEN"),
+    ({"allowed_repos": ["local:sample-repo"]}, "allowed_repos"),
+])
+def test_cli_refuses_github_mode_without_all_three(kw, why) -> None:
+    from redtogreen.cli import _github_forge
+
+    cfg = replace(Config(), mode="github", github_repo=SPEC, allowed_repos=[SPEC], has_github_token=True)
+    with pytest.raises(SystemExit, match=why):
+        _github_forge(replace(cfg, **kw))
+
+
+def test_forge_has_no_merge_force_or_delete() -> None:
+    src = (Path(__file__).resolve().parent.parent / "redtogreen" / "forge_github.py").read_text()
+    code = "\n".join(ln for ln in src.splitlines() if not ln.lstrip().startswith(("#", '"""')))
+    for bad in ('"DELETE"', "/merge", "--force", "--delete", "+refs/heads/main"):
+        assert bad not in code
+
+
+def test_mirror_refreshed_after_each_push(make, tmp_path, monkeypatch) -> None:
+    f, _ = make()
+    fetched: list[Path] = []
+    monkeypatch.setattr(f, "fetch_mirror", lambda m: fetched.append(m) or m)
+    monkeypatch.setattr("redtogreen.forge_local.LocalForge.revert", lambda *a, **k: SHA_B)
+    monkeypatch.setattr("redtogreen.forge_local.LocalForge.commit", lambda *a, **k: SHA_A)
+    assert f.revert("redtogreen/r", SHA_A, SHA_B, "m", ("calc/x.py",), ["calc/**"]) == SHA_B
+    assert fetched == []  # no mirror set: nothing to refresh
+    f.mirror = tmp_path / "m.git"
+    assert f.revert("redtogreen/r", SHA_A, SHA_B, "m", ("calc/x.py",), ["calc/**"]) == SHA_B
+    assert f.commit("redtogreen/r", {"tests/a.py": b"x"}, "m") == SHA_A
+    assert fetched == [tmp_path / "m.git"] * 2

@@ -20,7 +20,7 @@ RedToGreen is a CI-failure triage agent. Hackathon track 5: **Developer Workflow
 - Branches: only `redtogreen/...`; the base branch is never pushed to or moved (`check_branch`).
 - Files: only paths on `path_allowlist` (`check_path`); commits are index-only, no checkout.
 - Labels: only the allowed set (`check_label`). PRs are drafts. `@mentions` are scrubbed from every title, body and comment.
-- Repos: only `allowed_repos`. The local forge is a throwaway bare repo.
+- Repos: only `allowed_repos`. The local forge is a throwaway bare repo. GitHub mode (opt-in) works on one allowlisted repo: own branches and draft PRs only, never a merge, force-push or branch delete.
 - Caps: steps, tokens, wall time and cost (`[agent]` budget keys), enforced by `Budget`.
 - Anything the rules cannot classify is escalated to a human with a `needs-human` comment.
 - Each claim is listed in `SAFETY.md` with its source line and its test.

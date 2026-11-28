@@ -88,6 +88,7 @@ def _agent_run(failure, cfg, repo: Path, args, backend: str, run_id: str):
 
     if cfg.mode == "github":
         forge = _github_forge(cfg)
+        forge.mirror = repo  # the revert is proven in the sandbox, which reads this copy
     else:
         forge = LocalForge(repo, FORGE_DIR, base_branch=cfg.base_branch)
     try:
