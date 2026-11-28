@@ -1,4 +1,4 @@
-"""Command line: redtogreen run | demo | replay | monitor | trap | doctor | stop."""
+"""Command line: redtogreen run | demo | watch | replay | monitor | trap | doctor | stop."""
 
 from __future__ import annotations
 
@@ -41,12 +41,8 @@ def _ensure_fixture(repo: Path) -> None:
         subprocess.run([sys.executable, "-I", "fixture/build_fixture.py"], check=True)
 
 
-def cmd_run(args) -> int:
-    from .agent import new_run_id, run
-    from .forge_local import LocalForge
-    from .trigger import from_local
-    from .types import CancelToken
-
+def _prepare(args):
+    """Load the config, build the fixture if needed and pick the sandbox backend."""
     cfg = config_mod.load(Path(args.config))
     repo = Path(args.repo)
     _ensure_fixture(repo)
@@ -55,19 +51,58 @@ def cmd_run(args) -> int:
         sandbox.ensure_image()
     else:
         print(f"warning: subprocess sandbox is {sandbox.SUBPROCESS_WARNING}", file=sys.stderr)
+    return cfg, repo, backend
+
+
+def _agent_run(failure, cfg, repo: Path, args, backend: str, run_id: str):
+    """Start one agent run on a Failure against the local forge (shared by run and watch)."""
+    from .agent import run
+    from .forge_local import LocalForge
+
+    forge = LocalForge(repo, FORGE_DIR, base_branch=cfg.base_branch)
+    try:
+        return run(failure, cfg, repo=repo, llm=_llm(cfg, args), forge=forge, run_id=run_id,
+                   backend=backend)
+    finally:
+        forge.close()
+
+
+def cmd_run(args) -> int:
+    from .agent import new_run_id
+    from .trigger import from_local
+    from .types import CancelToken
+
+    cfg, repo, backend = _prepare(args)
     run_id = new_run_id()
     print(f"run {run_id}: trigger on {args.head} (base {args.base}), sandbox={backend}, "
           f"llm={args.llm or cfg.llm}", flush=True)
     failure = from_local(repo, args.head, args.base, cfg, CancelToken(), backend=backend,
                          run_id=run_id)
-    forge = LocalForge(repo, FORGE_DIR, base_branch=cfg.base_branch)
-    try:
-        out = run(failure, cfg, repo=repo, llm=_llm(cfg, args), forge=forge, run_id=run_id,
-                  backend=backend)
-    finally:
-        forge.close()
+    out = _agent_run(failure, cfg, repo, args, backend, run_id)
     print(out.line(), flush=True)
     return 0 if out.status in ("done", "clean") else 2
+
+
+def cmd_watch(args) -> int:
+    from .agent import new_run_id
+    from .trigger import from_local
+    from .watch import Watcher, install_sigterm, make_handler
+
+    cfg, repo, backend = _prepare(args)
+    handle = make_handler(repo, cfg, detect=from_local, new_run_id=new_run_id, backend=backend, base=args.base,
+                          start_run=lambda failure, run_id: _agent_run(failure, cfg, repo, args,
+                                                                       backend, run_id))
+    tr = trace.Trace(f"watch-{new_run_id()}", cfg.trace_dir)
+    w = Watcher(repo, cfg, tr, handle, branches=args.branches, interval=args.interval,
+                max_runs=1 if args.once else args.max_runs,
+                log=lambda line: print(line, flush=True))
+    restore = install_sigterm(w.token)
+    try:
+        reason = w.run()
+    finally:
+        restore()
+        tr.close()
+    return 0 if reason.startswith(("max runs", "stopfile")) else 2
 
 
 def cmd_demo(args) -> int:
@@ -185,6 +220,13 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("demo", help="run on the fixture's flaky branch")
     run_flags(p)
     p.set_defaults(fn=cmd_demo)
+    p = sub.add_parser("watch", help="poll branch heads; a push to a red build starts a run")
+    p.add_argument("--branches", default="scenario/*", help="branch glob to watch")
+    p.add_argument("--interval", type=float, default=5.0, help="seconds between polls")
+    p.add_argument("--max-runs", type=int, default=3, help="stop after this many pushes")
+    p.add_argument("--once", action="store_true", help="handle one push, then exit")
+    run_flags(p)
+    p.set_defaults(fn=cmd_watch)
     p = sub.add_parser("replay", help="list a trace's actions; --check validates it")
     p.add_argument("trace")
     p.add_argument("--check", action="store_true")
