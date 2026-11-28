@@ -17,6 +17,7 @@ from .actions import Dispatcher
 from .config import Config
 from .guard import Budget, check_path
 from .killswitch import KillSwitch, call_llm
+from .llm import NoRecordedAnswer
 from .trace import Trace
 from .types import Cancelled, CapExceeded, Failure, GuardError, Killed, Untrusted, Verdict
 
@@ -116,7 +117,10 @@ def run(failure: Failure, cfg: Config, *, repo: Path, llm, forge, run_id: str | 
     except Exception as e:  # escalate anything unexpected instead of guessing
         out.status, out.detail = "escalated", f"{type(e).__name__}: {e}"
         trace.emit(step="error", kind="decided", detail=out.detail[:300])
-        _escalate(dispatcher, failure, out, "RedToGreen hit an internal error and stopped.")
+        why = ("Replay mode has no recorded answer for this input, so RedToGreen stopped instead "
+               "of guessing; rerun with --llm api or --llm cli." if isinstance(e, NoRecordedAnswer)
+               else "RedToGreen hit an internal error and stopped.")
+        _escalate(dispatcher, failure, out, why)
     finally:
         if out.status == "killed":
             ks.stop(out.detail or "killed")

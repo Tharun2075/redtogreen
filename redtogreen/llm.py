@@ -40,6 +40,10 @@ def child_env(environ) -> dict[str, str]:
     return {k: v for k, v in environ.items() if k not in _CHILD_DROP}
 
 
+class NoRecordedAnswer(LookupError):
+    """Replay mode has no recorded answer for this prompt; the run stops instead of guessing."""
+
+
 class ReplayLLM:
     """Answers from a recorded JSON file; falls back to the template's recorded answer."""
 
@@ -58,7 +62,7 @@ class ReplayLLM:
         cancel.raise_if_cancelled()
         hit = self.by_key.get(prompt_key(prompt)) or self.by_template.get(prompt.template)
         if hit is None:
-            raise LookupError(f"no recorded answer for template {prompt.template!r}")
+            raise NoRecordedAnswer(f"no recorded answer for template {prompt.template!r}")
         return LLMResult(text=hit["text"], tokens_in=int(hit.get("tokens_in", 0)),
                          tokens_out=int(hit.get("tokens_out", 0)), cost_usd=0.0)
 
