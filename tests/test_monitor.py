@@ -177,7 +177,7 @@ def test_kill_shows_cancelled_call_and_red_result():
     text = monitor.render(KILL_FIXTURE, once=True, console=_console())
     assert "cancelled 2.1s" in text
     assert "allowed" not in text
-    assert "model call cancelled after 2.1s, not finished (0 tokens billed) reason=stopfile" in text
+    assert "model call cancelled after 2.1s, not finished (0 tokens recorded) reason=stopfile" in text
     assert text.rstrip().splitlines()[-1].startswith("RESULT killed run=20261128T063059Z-9ba4d5")
     st = _styles(recs)
     assert "bold red" in _style_of(st, "cancelled 2.1s")

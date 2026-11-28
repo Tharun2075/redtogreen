@@ -177,7 +177,7 @@ def cancel_lines(recs: list[dict]) -> list[Text]:
         tokens = sum(_num(r.get("tokens_in")) + _num(r.get("tokens_out")) for r in (called, out))
         lines.append(Text(_clip(
             f"{name} call {_cancel_word(out)}{_into_call(called, out).replace(' ', ' after ', 1)}, "
-            f"not finished ({tokens:g} tokens billed) {out.get('detail', '')}", 100), style=RED))
+            f"not finished ({tokens:g} tokens recorded) {out.get('detail', '')}", 100), style=RED))
     return lines[-2:]
 
 
