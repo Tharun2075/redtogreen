@@ -222,6 +222,14 @@ def test_watch_triggers_on_new_failed_run(tmp_path) -> None:
     assert saw[0]["args"]["head_sha"] == SHA_B and saw[0]["args"]["html_url"].endswith("/runs/2")
 
 
+def test_fork_runs_are_dropped(make) -> None:
+    own = {"id": 1, "head_branch": "scenario/a", "head_sha": SHA_A, "conclusion": "failure",
+           "html_url": "u1", "head_repository": {"full_name": "owner/sample"}}
+    fork = dict(own, id=2, head_repository={"full_name": "stranger/sample"})
+    f, _ = make((200, {"workflow_runs": [fork, own]}))
+    assert [r["id"] for r in f.completed_runs()] == [1]
+
+
 def test_watch_ignores_green_and_old_failures(tmp_path) -> None:
     runs = FakeRuns([_run(1, "scenario/old", SHA_A, "failure")])  # red before the watch: baseline
     w, th, tr, calls, cfg = _watch(tmp_path, runs)

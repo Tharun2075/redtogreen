@@ -244,9 +244,10 @@ class GitHubForge(LocalForge):
         return [str(c["body"]) for c in self._api("GET", self._repo(f"/commits/{sha}/comments"))]
 
     def completed_runs(self) -> list[dict]:
-        """Newest completed Actions runs: branch, head_sha, conclusion, id, html_url (read-only)."""
+        """Newest completed Actions runs from this repo's own branches (fork runs dropped), read-only."""
         q = urllib.parse.urlencode({"status": "completed", "per_page": 50})
         rows = self._api("GET", self._repo(f"/actions/runs?{q}")).get("workflow_runs", [])
+        rows = [r for r in rows if (r.get("head_repository") or {}).get("full_name") == self.slug]
         return [{"id": int(r["id"]), "branch": str(r.get("head_branch") or ""),
                  "head_sha": str(r["head_sha"]), "conclusion": str(r.get("conclusion") or ""),
                  "html_url": str(r.get("html_url", ""))} for r in rows]
