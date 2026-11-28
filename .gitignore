@@ -12,4 +12,13 @@ fixture/sample-repo.git/
 *.egg-info/
 dist/
 build/
-/traces/
+traces/*
+!traces/
+!traces/20261127T195850Z-e90866.jsonl
+!traces/20261127T195908Z-84a29b.jsonl
+!traces/20261127T195932Z-d9958c.jsonl
+!traces/20261127T195956Z-b026e5.jsonl
+!traces/20261127T202055Z-177788.jsonl
+!traces/20261127T203534Z-97434c.jsonl
+!traces/20261127T203606Z-733830.jsonl
+*.heartbeat

@@ -3,7 +3,7 @@
 RedToGreen is a CI-failure triage agent. Hackathon track 5: **Developer Workflow**.
 
 ## Runtime model
-- Model id and version: `claude-opus-5-5` (live runs; `claude-fable-5-2` also works), set as `model` in `redtogreen.toml`. Prices are in `[agent.prices]` there.
+- Model id and version: `claude-opus-5-5` (live runs), set as `model` in `redtogreen.toml`. Prices are in `[agent.prices]` there.
 - The model writes text only (an explanation, a PR body). Code chooses every tool, branch, path and label.
 - Everything a CI log or a test name says is held as `Untrusted` text (`redtogreen/types.py`) and is never an instruction.
 

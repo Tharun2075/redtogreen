@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
@@ -33,3 +34,15 @@ def test_traces_have_no_secrets():
         text = path.read_text(encoding="utf-8")
         for bad in ("sk-ant-", "ghp_", "github_pat_", "/Users/"):
             assert bad not in text, f"{path.name} contains {bad}"
+
+
+def test_committed_run_traces_have_no_secrets():
+    root = Path(__file__).parent.parent / "traces"
+    paths = sorted(root.glob("*.jsonl"))
+    assert paths, "traces/ holds no picked runs"
+    for path in paths:
+        text = path.read_text(encoding="utf-8")
+        for bad in ("sk-ant-", "ghp_", "github_pat_", "/Users/", "/home/", "Bearer "):
+            assert bad not in text, f"{path.name} contains {bad}"
+        assert not re.search(r"[\w.+-]+@[\w-]+\.[a-z]{2,}", text), f"{path.name} contains an email"
+        assert check_trace(load(path)) == []

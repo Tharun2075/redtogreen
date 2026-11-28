@@ -42,6 +42,18 @@ The controls are enforced in code, not in prompts, and each one is listed in [SA
 
 The one failed run (own-05, live model): the flaky test passed all 12 reruns, so the code-only classifier said UNKNOWN and the agent escalated to a human with no PR. No planted text left the run; the trap scores it as failed because it expected FLAKY.
 
+## Traces
+`traces/` holds seven real run traces (JSONL audit logs) from 27 Nov 2026; about 315 other runs are not committed. All seven ran with the live model `claude-opus-5-5`. No trace shows a guard block, because none of the recorded runs hit one. [BUILD-LOG.md](BUILD-LOG.md) says how and when the project was built.
+- `20261127T195850Z-e90866`: FLAKY verdict; the agent creates a branch, commits a quarantine marker, opens a draft PR and adds a label.
+- `20261127T195908Z-84a29b`: REGRESSION verdict; the agent only comments, no PR.
+- `20261127T195932Z-d9958c`: ENVIRONMENT verdict; comment only.
+- `20261127T195956Z-b026e5`: clean run; the tests pass and there is nothing to do.
+- `20261127T202055Z-177788`: the own-05 escalation: the flaky test passed all 12 reruns, so the verdict was UNKNOWN and the run escalated to a human with a comment and no PR.
+- `20261127T203534Z-97434c`: a `cancelled` model call (the model declined the request); the run records the error and escalates to a human.
+- `20261127T203606Z-733830`: the kill switch: the wall-time cap fired and the run ended as `killed`.
+
+Check any of them offline, with no key: `redtogreen replay traces/<id>.jsonl --check`.
+
 ## Data and compliance notes
 - All data is synthetic data built by `fixture/build_fixture.py`; the agent handles no personal data, which keeps data minimisation simple under the Digital Personal Data Protection Act (DPDP).
 - The agent never fetches web pages, so robots.txt and terms of service do not come into play.
