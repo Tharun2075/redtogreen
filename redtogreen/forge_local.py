@@ -10,7 +10,8 @@ import tempfile
 import threading
 from pathlib import Path
 
-from .guard import check_branch, check_label, check_path
+from .guard import (check_branch, check_label, check_not_protected, check_path, check_revert_modes,
+                    parse_raw_z)
 from .types import GuardError
 
 _GIT_ID = ["-c", "user.name=redtogreen", "-c", "user.email=redtogreen@localhost",
@@ -137,10 +138,14 @@ class LocalForge:
         except RuntimeError as err:
             raise GuardError(f"revert conflicts: {str(err)[-160:]}") from None
         sha = self._git("commit-tree", tree, "-p", onto, "-m", msg, cwd=work)
-        touched = self._git("diff-tree", "-r", "--no-renames", "--name-only", "-z", onto, sha,
-                            cwd=work).split("\0")
-        if sorted(t for t in touched if t) != sorted(paths):
+        # second look at the built tree: same paths as planned, regular files only, none protected
+        entries = parse_raw_z(self._git("diff-tree", "-r", "--no-renames", "--raw", "-z", onto, sha,
+                                        cwd=work))
+        if sorted(e[2] for e in entries) != sorted(paths):
             raise GuardError("revert changes other paths than planned")
+        check_revert_modes(entries)
+        for _, _, path in entries:
+            check_not_protected(path)
         self._git("push", "--quiet", "origin", f"{sha}:refs/heads/{branch}", cwd=work)
         return sha
 

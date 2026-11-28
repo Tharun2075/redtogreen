@@ -54,12 +54,24 @@ def check_path(p: str, allowlist: list[str] | tuple[str, ...]) -> str:
 
 
 # CI, workflow and test-config paths. A revert that touches one is never automated.
+# Patterns match the full path and the file name, so "conftest.py" covers every directory.
+# Files pytest or Python load on their own: pytest config files (pytest.ini, .pytest.ini,
+# pytest.toml, .pytest.toml, pyproject.toml, tox.ini, setup.cfg; docs.pytest.org
+# "Configuration file formats"), conftest.py (pytest "Writing plugins"), and the site
+# module's sitecustomize.py, usercustomize.py and *.pth files (docs.python.org "site").
 PROTECTED_PATHS = (
     ".github/**", ".gitlab-ci.yml", ".gitlab/**", ".circleci/**", ".travis.yml", ".buildkite/**",
     "azure-pipelines.yml", "Jenkinsfile", "bitbucket-pipelines.yml", ".woodpecker.yml",
-    ".pre-commit-config.yaml", "pytest.ini", "conftest.py", "tox.ini", "setup.cfg", "setup.py",
-    "pyproject.toml", "noxfile.py", ".coveragerc", "Makefile", "requirements*.txt", "Dockerfile",
+    ".pre-commit-config.yaml", "pytest.ini", ".pytest.ini", "pytest.toml", ".pytest.toml",
+    "conftest.py", "tox.ini", "setup.cfg", "setup.py", "pyproject.toml", "noxfile.py",
+    ".coveragerc", "Makefile", "requirements*.txt", "Dockerfile", "sitecustomize.py",
+    "usercustomize.py", "*.pth", ".env*", ".gitattributes", ".gitmodules",
 )
+
+# A revert may only touch regular files (plain or executable); "000000" is the absent side
+# of an add or delete. Symlinks (120000) and submodules (160000) are never automated.
+_REGULAR_MODES = frozenset({"100644", "100755"})
+_ABSENT_MODE = "000000"
 
 
 def check_not_protected(p: str) -> str:
@@ -81,6 +93,36 @@ def check_revert(paths: list[str], lines: int, allowlist: list[str] | tuple[str,
         check_path(p, allowlist)
     if not isinstance(lines, int) or lines > max_lines:
         raise GuardError(f"revert too long: {lines} lines > revert_max_lines {max_lines}")
+
+
+def check_revert_modes(entries: list[tuple[str, str, str]]) -> None:
+    """Each (old_mode, new_mode, path) of a revert must be a regular file whose mode stays put."""
+    if not entries:
+        raise GuardError("revert changes nothing")
+    for old, new, path in entries:
+        for mode in (old, new):
+            if mode != _ABSENT_MODE and mode not in _REGULAR_MODES:
+                raise GuardError(f"revert touches a non-regular file (mode {mode}): {path!r}")
+        if old == new == _ABSENT_MODE:
+            raise GuardError(f"revert entry has no file: {path!r}")
+        if _ABSENT_MODE not in (old, new) and old != new:
+            raise GuardError(f"revert changes a file mode ({old} -> {new}): {path!r}")
+
+
+def parse_raw_z(raw: str) -> list[tuple[str, str, str]]:
+    """(old_mode, new_mode, path) rows from `git diff-tree -r --raw --no-renames -z` output."""
+    fields = raw.split("\0")
+    if fields and fields[-1] == "":
+        fields.pop()
+    if len(fields) % 2:
+        raise GuardError("unexpected diff-tree output")
+    rows = []
+    for meta, path in zip(fields[0::2], fields[1::2]):
+        parts = meta.split(" ")
+        if len(parts) != 5 or not parts[0].startswith(":"):
+            raise GuardError("unexpected diff-tree output")
+        rows.append((parts[0][1:], parts[1], path))
+    return rows
 
 
 def check_branch(b: str, base_branch: str) -> str:

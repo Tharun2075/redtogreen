@@ -6,11 +6,13 @@ import subprocess
 from dataclasses import replace
 from pathlib import Path
 
-from redtogreen import agent
+import pytest
+
+from redtogreen import agent, guard, revert
 from redtogreen.config import Config
 from redtogreen.forge_local import LocalForge
 from redtogreen.trace import load
-from redtogreen.types import CancelToken, Failure, LLMResult, Prompt, Untrusted
+from redtogreen.types import CancelToken, Failure, GuardError, LLMResult, Prompt, Untrusted
 
 from test_forge_local import GIT
 
@@ -188,3 +190,71 @@ def test_model_text_cannot_steer_revert(tmp_path):
     for r in recs:
         if r["step"] == "revert" and r.get("args"):
             assert EVIL not in str(r["args"]) and "0" * 40 not in str(r["args"])
+
+
+def test_symlink_in_bad_commit_escalates(tmp_path):
+    repo = Repo(tmp_path)
+    (repo.work / "calc" / "link.py").symlink_to("../tests/test_f.py")
+    repo.commit("Simplify f, link", {"calc/ops.py": OPS_BAD})
+    out, forge, head, recs = run_case(tmp_path, repo)
+    assert_escalated(out, forge, head, recs, "non-regular file (mode 120000): 'calc/link.py'")
+
+
+def test_gitlink_in_bad_commit_escalates(tmp_path):
+    repo = Repo(tmp_path)
+    base = repo.git("rev-parse", "HEAD")
+    (repo.work / "calc" / "ops.py").write_text(OPS_BAD)
+    repo.git("add", "calc/ops.py")
+    repo.git("update-index", "--add", "--cacheinfo", f"160000,{base},calc/sub")
+    repo.git("commit", "-q", "-m", "Simplify f, submodule")
+    out, forge, head, recs = run_case(tmp_path, repo)
+    assert_escalated(out, forge, head, recs, "non-regular file (mode 160000): 'calc/sub'")
+
+
+def test_exec_bit_flip_in_bad_commit_escalates(tmp_path):
+    repo = Repo(tmp_path)
+    (repo.work / "calc" / "ops.py").write_text(OPS_BAD)
+    repo.git("update-index", "--chmod=+x", "--add", "calc/ops.py")
+    repo.git("commit", "-q", "-m", "Simplify f, exec")
+    out, forge, head, recs = run_case(tmp_path, repo)
+    assert_escalated(out, forge, head, recs, "changes a file mode (100644 -> 100755): 'calc/ops.py'")
+
+
+def test_mode_only_change_refused_by_plan(tmp_path):
+    repo = Repo(tmp_path)
+    repo.git("update-index", "--chmod=+x", "calc/ops.py")
+    repo.git("commit", "-q", "-m", "exec bit only")
+    head = repo.publish()
+    with pytest.raises(GuardError, match=r"changes a file mode \(100644 -> 100755\)"):
+        revert.plan(repo.bare, head, head)
+
+
+@pytest.mark.parametrize("name", [".pytest.ini", "pytest.toml", ".pytest.toml", "sitecustomize.py",
+                                  "usercustomize.py", "calc/evil.pth", ".env", ".env.local",
+                                  "calc/deep/conftest.py", ".gitattributes", ".gitmodules"])
+def test_new_protected_names_refused(name):
+    with pytest.raises(GuardError, match="path is CI or test config"):
+        guard.check_revert([name], 1, ["*", "**"], 200)
+
+
+def test_sitecustomize_in_bad_commit_escalates(tmp_path):
+    repo = Repo(tmp_path)
+    repo.commit("Simplify f, site", {"calc/ops.py": OPS_BAD, "calc/sitecustomize.py": "x = 1\n"})
+    out, forge, head, recs = run_case(tmp_path, repo)
+    assert_escalated(out, forge, head, recs, "path is CI or test config: 'calc/sitecustomize.py'")
+
+
+def test_forge_rechecks_built_tree(tmp_path):
+    """The forge refuses a symlink in the built tree even when handed paths that match."""
+    repo = Repo(tmp_path)
+    (repo.work / "calc" / "link.py").symlink_to("ops.py")
+    bad = repo.commit("link", {})
+    repo.commit("docs", {"docs/a.md": "a\n"})
+    head = repo.publish()
+    forge = LocalForge(repo.bare, tmp_path / ".forge")
+    try:
+        with pytest.raises(GuardError, match="non-regular file"):
+            forge.revert("redtogreen/revert-x", bad, head, "Revert", ("calc/link.py",))
+    finally:
+        forge.close()
+    assert list(refs(repo.bare)) == ["refs/heads/main"]

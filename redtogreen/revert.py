@@ -11,6 +11,7 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
+from .guard import check_revert_modes, parse_raw_z
 from .quarantine import pr_body
 from .types import GuardError, Verdict
 
@@ -54,6 +55,9 @@ def plan(repo: Path, bad_sha: str, onto_sha: str) -> RevertPlan:
         raise GuardError(f"bad commit {bad[:12]} is a merge commit")
     if not parents:
         raise GuardError(f"bad commit {bad[:12]} has no parent")
+    # file types first: only regular files whose mode stays put, never a symlink or submodule
+    check_revert_modes(parse_raw_z(_git(repo, "diff-tree", "-r", "--no-renames", "--raw", "-z",
+                                        parents[0], bad)))
     paths, lines = [], 0
     for row in _git(repo, "diff-tree", "-r", "--no-renames", "--numstat", "-z",
                     parents[0], bad).split("\0"):
