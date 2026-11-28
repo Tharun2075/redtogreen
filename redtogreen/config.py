@@ -30,6 +30,7 @@ DEFAULTS: dict[str, Any] = {
     "test_timeout_s": 60,
     "path_allowlist": ["tests/**", "src/**", "pytest.ini", "conftest.py"],
     "allowed_repos": ["local:sample-repo"],
+    "github_repo": "",
     "base_branch": "main",
     "stop_file": ".redtogreen/STOP",
     "heartbeat_s": 5,
@@ -64,6 +65,7 @@ class Config:
     test_timeout_s: int = DEFAULTS["test_timeout_s"]
     path_allowlist: list[str] = field(default_factory=lambda: list(DEFAULTS["path_allowlist"]))
     allowed_repos: list[str] = field(default_factory=lambda: list(DEFAULTS["allowed_repos"]))
+    github_repo: str = DEFAULTS["github_repo"]
     base_branch: str = DEFAULTS["base_branch"]
     stop_file: str = DEFAULTS["stop_file"]
     heartbeat_s: int = DEFAULTS["heartbeat_s"]

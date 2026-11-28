@@ -36,13 +36,16 @@ class LocalForge:
 
     def _git(self, *args: str, cwd: Path | None = None, data: bytes | None = None) -> str:
         """Run git with a fixed argument list (never shell) and return stdout."""
-        env = dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_CONFIG_NOSYSTEM="1")
-        out = subprocess.run(["git", *_GIT_ID, *args], cwd=cwd, env=env, input=data,
+        out = subprocess.run(["git", *_GIT_ID, *args], cwd=cwd, env=self._env(), input=data,
                              capture_output=True, timeout=60)
         if out.returncode != 0:
             err = out.stderr.decode("utf-8", "replace").strip()[-300:]
             raise RuntimeError(f"git {args[0]} failed: {err}")
         return out.stdout.decode("utf-8", "replace").strip()
+
+    def _env(self) -> dict[str, str]:
+        """Environment for git: no prompts, no system config."""
+        return dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_CONFIG_NOSYSTEM="1")
 
     def _clone(self) -> Path:
         """Private working clone of the bare repo, made on first use."""

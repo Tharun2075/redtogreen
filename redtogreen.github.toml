@@ -1,0 +1,9 @@
+# GitHub mode settings for the public sample repo. Use with: redtogreen --config redtogreen.github.toml ...
+# Needs GITHUB_TOKEN in the environment (fine-grained, this one repo only). Unset keys keep their defaults.
+[agent]
+mode = "github"
+github_repo = "github:Tharun2075/redtogreen-sample"
+allowed_repos = ["github:Tharun2075/redtogreen-sample"]
+# calc/** is the sample repo's source folder
+path_allowlist = ["tests/**", "src/**", "pytest.ini", "conftest.py", "calc/**"]
+base_branch = "main"

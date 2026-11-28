@@ -80,6 +80,10 @@ class Watcher:
                 return
             self.token.wait(TICK_S)
 
+    def _trigger_args(self, branch: str, old: str, new: str) -> dict[str, Any]:
+        """What the trigger step records for one push."""
+        return {"branch": branch, "old": old, "new": new}
+
     def _sleep(self) -> None:
         self.token.wait(self.interval)
 
@@ -125,8 +129,8 @@ class Watcher:
                     if not self._valid(branch, old, new):
                         continue
                     self.runs += 1
-                    self.trace.emit(step="trigger", kind="saw", args={
-                        "branch": branch, "old": old, "new": new}, detail=f"push {self.runs}/{self.max_runs}")
+                    self.trace.emit(step="trigger", kind="saw", args=self._trigger_args(branch, old, new),
+                                    detail=f"push {self.runs}/{self.max_runs}")
                     self.log(f"watch: push on {branch} {old[:10]} -> {new[:10]}")
                     result = self.handle(branch, old, new, self.token)
                     self.trace.emit(step="trigger", kind="decided", args={"branch": branch},
@@ -143,6 +147,45 @@ class Watcher:
         self.trace.emit(step="watch", kind="stopped", detail=f"reason={self.reason} runs={self.runs}")
         self.log(f"watch: stopped ({self.reason})")
         return self.reason
+
+
+class GitHubWatcher(Watcher):
+    """Polls GitHub Actions: a branch whose newest completed run failed counts as a push of its sha.
+
+    A branch whose newest run is green drops out, so the next red run on it triggers again.
+    Failures already red when the watch starts are the baseline and never trigger.
+    """
+
+    def __init__(self, forge: Any, repo: Path, cfg: Any, trace: Trace, handle: Callable[..., str],
+                 **kw: Any) -> None:
+        super().__init__(repo, cfg, trace, handle, **kw)
+        self.forge = forge
+        self._runs_meta: dict[str, dict] = {}
+        self._last: dict[str, str] | None = None
+
+    def _matching(self) -> dict[str, str]:
+        try:
+            runs = self.forge.completed_runs()
+        except RuntimeError as err:  # a failed poll keeps the last view; the first poll must work
+            if self._last is None:
+                raise
+            self.log(f"watch: GitHub poll failed, keeping last view: {err}")
+            return dict(self._last)
+        newest: dict[str, dict] = {}
+        for r in runs:
+            if r["branch"] and r["branch"] not in newest:
+                newest[r["branch"]] = r
+        red = {b: r for b, r in newest.items()
+               if r["conclusion"] == "failure" and fnmatch.fnmatchcase(b, self.pattern)
+               and _SHA_RE.match(r["head_sha"])}
+        self._runs_meta.update(red)
+        self._last = {b: r["head_sha"] for b, r in red.items()}
+        return dict(self._last)
+
+    def _trigger_args(self, branch: str, old: str, new: str) -> dict[str, Any]:
+        meta = self._runs_meta.get(branch, {})
+        return {"source": "github", "branch": branch, "old": old, "new": new, "head_sha": new,
+                "run_id": meta.get("id"), "html_url": meta.get("html_url", "")}
 
 
 def make_handler(repo: Path, cfg: Any, *, detect: Callable[..., Failure],

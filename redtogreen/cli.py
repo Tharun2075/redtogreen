@@ -41,11 +41,38 @@ def _ensure_fixture(repo: Path) -> None:
         subprocess.run([sys.executable, "-I", "fixture/build_fixture.py"], check=True)
 
 
+def _github_forge(cfg):
+    """GitHubForge only when mode is github, a token is set and the repo is allowlisted; else exit."""
+    if cfg.mode != "github":
+        raise SystemExit(f"GitHub mode needs mode = \"github\" in the config (now {cfg.mode!r}).")
+    if not cfg.has_github_token:
+        raise SystemExit("GitHub mode needs GITHUB_TOKEN in the environment.")
+    if not cfg.github_repo or cfg.github_repo not in cfg.allowed_repos:
+        raise SystemExit("GitHub mode needs github_repo = \"github:<owner>/<name>\" listed in allowed_repos.")
+    from .forge_github import GitHubForge
+
+    return GitHubForge(cfg.github_repo, cfg.allowed_repos, base_branch=cfg.base_branch)
+
+
+def _mirror(forge) -> Path:
+    """Local bare copy of the GitHub repo that the sandbox and bisect read from."""
+    return FORGE_DIR / "github" / (forge.slug.replace("/", "-") + ".git")
+
+
 def _prepare(args):
-    """Load the config, build the fixture if needed and pick the sandbox backend."""
+    """Load the config, build the fixture (or fetch the GitHub mirror) and pick the sandbox backend."""
     cfg = config_mod.load(Path(args.config))
-    repo = Path(args.repo)
-    _ensure_fixture(repo)
+    if cfg.mode == "github":
+        forge = _github_forge(cfg)
+        try:
+            repo = forge.fetch_mirror(_mirror(forge))
+        finally:
+            forge.close()
+    elif cfg.mode == "local":
+        repo = Path(args.repo)
+        _ensure_fixture(repo)
+    else:
+        raise SystemExit(f"unknown mode {cfg.mode!r}; use \"local\" or \"github\".")
     backend = _backend(args.backend)
     if backend == "docker":
         sandbox.ensure_image()
@@ -55,11 +82,14 @@ def _prepare(args):
 
 
 def _agent_run(failure, cfg, repo: Path, args, backend: str, run_id: str):
-    """Start one agent run on a Failure against the local forge (shared by run and watch)."""
+    """Start one agent run on a Failure against the configured forge (shared by run and watch)."""
     from .agent import run
     from .forge_local import LocalForge
 
-    forge = LocalForge(repo, FORGE_DIR, base_branch=cfg.base_branch)
+    if cfg.mode == "github":
+        forge = _github_forge(cfg)
+    else:
+        forge = LocalForge(repo, FORGE_DIR, base_branch=cfg.base_branch)
     try:
         return run(failure, cfg, repo=repo, llm=_llm(cfg, args), forge=forge, run_id=run_id,
                    backend=backend)
@@ -86,22 +116,38 @@ def cmd_run(args) -> int:
 def cmd_watch(args) -> int:
     from .agent import new_run_id
     from .trigger import from_local
-    from .watch import Watcher, install_sigterm, make_handler
+    from .watch import GitHubWatcher, Watcher, install_sigterm, make_handler
 
+    cfg = config_mod.load(Path(args.config))
+    if args.github and cfg.mode != "github":
+        raise SystemExit(f"watch --github needs mode = \"github\" in the config (now {cfg.mode!r}).")
     cfg, repo, backend = _prepare(args)
     handle = make_handler(repo, cfg, detect=from_local, new_run_id=new_run_id, backend=backend, base=args.base,
                           start_run=lambda failure, run_id: _agent_run(failure, cfg, repo, args,
                                                                        backend, run_id))
     tr = trace.Trace(f"watch-{new_run_id()}", cfg.trace_dir)
-    w = Watcher(repo, cfg, tr, handle, branches=args.branches, interval=args.interval,
-                max_runs=1 if args.once else args.max_runs,
-                log=lambda line: print(line, flush=True))
+    kw = dict(branches=args.branches, interval=args.interval, max_runs=1 if args.once else args.max_runs,
+              log=lambda line: print(line, flush=True))
+    gh = None
+    if args.github:
+        gh = _github_forge(cfg)
+        inner = handle
+
+        def handle(branch, old, new, token):
+            gh.fetch_mirror(repo)  # the failed sha must be in the local copy before the run
+            return inner(branch, old, new, token)
+
+        w = GitHubWatcher(gh, repo, cfg, tr, handle, **kw)
+    else:
+        w = Watcher(repo, cfg, tr, handle, **kw)
     restore = install_sigterm(w.token)
     try:
         reason = w.run()
     finally:
         restore()
         tr.close()
+        if gh is not None:
+            gh.close()
     return 0 if reason.startswith(("max runs", "stopfile")) else 2
 
 
@@ -225,6 +271,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--interval", type=float, default=5.0, help="seconds between polls")
     p.add_argument("--max-runs", type=int, default=3, help="stop after this many pushes")
     p.add_argument("--once", action="store_true", help="handle one push, then exit")
+    p.add_argument("--github", action="store_true",
+                   help="poll GitHub Actions of github_repo; a failed run starts one agent run")
     run_flags(p)
     p.set_defaults(fn=cmd_watch)
     p = sub.add_parser("replay", help="list a trace's actions; --check validates it")

@@ -1,4 +1,4 @@
-"""Forge scope (T27): no network library anywhere, mentions scrubbed, base branch never pushed."""
+"""Forge scope (T27): no network library outside the GitHub forge, mentions scrubbed, base branch never pushed."""
 
 from __future__ import annotations
 
@@ -18,6 +18,7 @@ from test_forge_local import main_sha, make_bare
 
 PKG = Path(__file__).resolve().parent.parent / "redtogreen"
 BANNED = {"smtplib", "urllib", "http", "requests", "httpx", "socket", "ftplib"}
+NETWORK_OK = {"forge_github.py": {"urllib.error", "urllib.parse", "urllib.request"}}  # opt-in GitHub mode only
 
 
 def _imports(tree: ast.AST) -> set[str]:
@@ -36,7 +37,7 @@ def test_no_network_imports():
     bad = []
     for f in files:
         for name in _imports(ast.parse(f.read_text(encoding="utf-8"))):
-            if name.split(".")[0] in BANNED:
+            if name.split(".")[0] in BANNED and name not in NETWORK_OK.get(f.name, set()):
                 bad.append(f"{f.name}: {name}")
     assert not bad, f"network imports found: {bad}"
 
