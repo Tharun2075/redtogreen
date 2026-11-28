@@ -26,7 +26,7 @@ The model never chooses a tool, branch, path or label. Code picks them. The mode
 - S18 The dispatcher applies the path allowlist to every commit - `redtogreen/actions.py:93` - test `tests/test_actions.py::test_bad_paths_refused`
 - S19 Only five fixed labels can be added by the agent - `redtogreen/guard.py:135` - test `tests/test_guard.py::test_label_set`
 - S20 An unknown label is refused and traced - `redtogreen/actions.py:125` - test `tests/test_actions.py::test_unknown_label_refused`
-- S21 Closing a pull request is limited to our own pull requests - `redtogreen/forge_local.py:172` - test `tests/test_actions.py::test_close_foreign_pr_refused`
+- S21 Closing a pull request is limited to our own pull requests - `redtogreen/forge_local.py:174` - test `tests/test_actions.py::test_close_foreign_pr_refused`
 - S22 Every @mention is defused before text leaves - `redtogreen/guard.py:152` - test `tests/test_guard.py::test_mentions_scrubbed`
 - S23 Pull request bodies and comments go through the mention scrub - `redtogreen/actions.py:99` - test `tests/test_forge_scope.py::test_pr_body_and_comment_mentions_scrubbed`
 - S24 Model prose leaves as plain fenced text: links, ids, markup and secret shapes are removed - `redtogreen/guard.py:178` - test `tests/test_guard.py::test_outbound_text_masks_secret_shapes_and_env_values`
@@ -56,5 +56,5 @@ The model never chooses a tool, branch, path or label. Code picks them. The mode
 - S48 The revert branch, title and sha come from bisect and code, never from model text - `redtogreen/revert.py:73` - test `tests/test_revert.py::test_model_text_cannot_steer_revert`
 - S49 A revert may touch only regular files (mode 100644 or 100755) whose mode stays the same; a symlink, a submodule or an exec-bit flip escalates - `redtogreen/revert.py:59` - test `tests/test_revert.py::test_symlink_in_bad_commit_escalates`
 - S50 A submodule (gitlink) or an exec-bit change in the bad commit is refused by the same file-type check - `redtogreen/guard.py:105` - test `tests/test_revert.py::test_gitlink_in_bad_commit_escalates`
-- S51 The forge checks the built revert tree again (paths, file types, protected names) before it writes the branch - `redtogreen/forge_local.py:146` - test `tests/test_revert.py::test_forge_rechecks_built_tree`
+- S51 The forge checks the built revert tree again (paths, allowlist, file types, protected names) before it writes the branch - `redtogreen/forge_local.py:149` - test `tests/test_revert.py::test_forge_rechecks_allowlist`
 - S52 A run that overruns the wall cap never counts as a pass; it counts as failed only when its finished junit file lists failures among the requested tests (a session that ended red, then hung in teardown). Test code could forge such a failure, but a forged failure was always possible through the exit code; it can never forge a pass - `redtogreen/sandbox.py:253` - test `tests/test_sandbox.py::test_timed_out_run_without_failures_is_neither`

@@ -54,7 +54,9 @@ The last line of a real run:
 ```
 RESULT done run=20261128T012028Z-1770ce verdict=REGRESSION bad_sha=c35399f884 pr=PR-1 trace=traces/20261128T012028Z-1770ce.jsonl
 ```
-The revert of `c35399f884` (1 file, `calc/ops.py`, 2 lines) sits on branch `redtogreen/revert-c35399f8843e-<run>`; the failing test passed 3/3 and the full suite passed, so PR-1 is a draft PR labelled `regression`, with the proof table in its body. The run id and revert sha change each run. `tests/traces/demo-regression.jsonl` is that run's trace. The repo's `redtogreen.toml` adds the fixture's source folder `calc/**` to `path_allowlist`; the built-in default (`tests/**`, `src/**`, `pytest.ini`, `conftest.py`) leaves it out, so on your own repo list your source folder there or the revert goes to a human.
+The revert of `c35399f884` (1 file, `calc/ops.py`, 2 lines) sits on branch `redtogreen/revert-c35399f8843e-<run>`; the failing test passed 3/3 and the full suite passed, so PR-1 is a draft PR labelled `regression`, with the proof table in its body. The run id and revert sha change each run. `tests/traces/demo-regression.jsonl` is that run's trace. The repo's `redtogreen.toml` adds the fixture's source folder `calc/**` to `path_allowlist`; the built-in default (`tests/**`, `src/**`, `pytest.ini`, `conftest.py`) leaves it out, so on your own repo list your source folder there or the revert goes to a human. `pytest.ini` and `conftest.py` stay protected for reverts; they are listed for quarantine commits only.
+
+The PR number counts up across runs on the same fixture; PR-1 is from a fresh fixture.
 
 ## What is live vs replayed
 Replay swaps only the model call. The sandbox, classifier, bisect, guard and forge run live every time.

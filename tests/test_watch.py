@@ -147,7 +147,12 @@ def test_weird_branch_name_is_refused(tmp_path: Path) -> None:
     h.start()
     h.repo.push("scenario/-x", "option-shaped name")
     h.repo.push("scenario/a;rm$x", "shell-shaped name")
-    time.sleep(1.0)
+    trace = Path(h.cfg.trace_dir) / "watch-test.jsonl"
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        if trace.exists() and sum(r["kind"] == "guard_block" for r in load(trace)) >= 2:
+            break
+        time.sleep(0.05)
     h.stop()
     assert h.calls == []
     blocks = [r for r in h.records() if r["kind"] == "guard_block"]

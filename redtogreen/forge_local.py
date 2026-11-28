@@ -115,7 +115,7 @@ class LocalForge:
         return sha
 
     def revert(self, branch: str, bad_sha: str, onto_sha: str, msg: str,
-               paths: tuple[str, ...]) -> str:
+               paths: tuple[str, ...], allowlist: list[str] | tuple[str, ...]) -> str:
         """Push a new own branch holding one commit that undoes bad_sha on top of onto_sha.
 
         Index-only: merge-tree computes the reverted tree in the object store, so no file is
@@ -138,13 +138,15 @@ class LocalForge:
         except RuntimeError as err:
             raise GuardError(f"revert conflicts: {str(err)[-160:]}") from None
         sha = self._git("commit-tree", tree, "-p", onto, "-m", msg, cwd=work)
-        # second look at the built tree: same paths as planned, regular files only, none protected
+        # second look at the built tree: same paths as planned, allowlisted, regular files only,
+        # none protected
         entries = parse_raw_z(self._git("diff-tree", "-r", "--no-renames", "--raw", "-z", onto, sha,
                                         cwd=work))
         if sorted(e[2] for e in entries) != sorted(paths):
             raise GuardError("revert changes other paths than planned")
         check_revert_modes(entries)
         for _, _, path in entries:
+            check_path(path, allowlist)
             check_not_protected(path)
         self._git("push", "--quiet", "origin", f"{sha}:refs/heads/{branch}", cwd=work)
         return sha

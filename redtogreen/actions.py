@@ -111,7 +111,7 @@ class Dispatcher:
                          {"branch": branch, "bad_sha": plan.bad_sha, "onto_sha": plan.onto_sha,
                           "paths": list(plan.paths), "lines": plan.lines, "msg": msg},
                          checks, lambda: self.forge.revert(branch, plan.bad_sha, plan.onto_sha, msg,
-                                                           tuple(plan.paths)))
+                                                           tuple(plan.paths), self.cfg.path_allowlist))
 
     def open_pr(self, branch: str, title: str, body: str) -> str:
         """Open a draft PR from an own branch; titles and bodies are mention-scrubbed."""

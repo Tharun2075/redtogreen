@@ -254,7 +254,24 @@ def test_forge_rechecks_built_tree(tmp_path):
     forge = LocalForge(repo.bare, tmp_path / ".forge")
     try:
         with pytest.raises(GuardError, match="non-regular file"):
-            forge.revert("redtogreen/revert-x", bad, head, "Revert", ("calc/link.py",))
+            forge.revert("redtogreen/revert-x", bad, head, "Revert", ("calc/link.py",),
+                         ["calc/**"])
+    finally:
+        forge.close()
+    assert list(refs(repo.bare)) == ["refs/heads/main"]
+
+
+def test_forge_rechecks_allowlist(tmp_path):
+    """Called directly, the forge refuses a revert path outside the allowlist and pushes nothing."""
+    repo = Repo(tmp_path)
+    bad = repo.commit("docs", {"docs/x.md": "x\n"})
+    repo.commit("more", {"calc/ops.py": OPS_BAD})
+    head = repo.publish()
+    forge = LocalForge(repo.bare, tmp_path / ".forge")
+    try:
+        with pytest.raises(GuardError, match="docs/x.md"):
+            forge.revert("redtogreen/revert-x", bad, head, "Revert", ("docs/x.md",),
+                         ["tests/**", "calc/**"])
     finally:
         forge.close()
     assert list(refs(repo.bare)) == ["refs/heads/main"]
