@@ -53,6 +53,7 @@ class Dispatcher:
         self.budget = budget
         self.cancel = cancel
         self.open_prs: list[str] = []
+        self.done: list[str] = []  # forge writes that went through, in order
 
     def _run(self, tool: Tool, args: dict, checks: Callable[[], None],
              call: Callable[[], Any], teardown: bool = False) -> Any:
@@ -75,6 +76,7 @@ class Dispatcher:
         except GuardError as err:
             self.trace.emit(step="act", kind="guard_block", tool=tool.value, detail=str(err))
             raise
+        self.done.append(tool.value)
         self.trace.emit(step="act", kind="received", tool=tool.value,
                         detail="" if result is None else str(result)[:_TRUNC])
         return result

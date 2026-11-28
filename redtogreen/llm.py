@@ -25,6 +25,7 @@ from .types import CancelToken, Cancelled, LLMResult, Prompt
 
 
 _VOLATILE = re.compile(r"\b\d+(?:\.\d+)?s\b|0x[0-9a-f]+|\b\d{4}-\d\d-\d\dT[\d:.]+Z?")
+_CHILD_DROP = {"ANTHROPIC_API_KEY", "GITHUB_TOKEN", "GH_TOKEN"}
 
 
 def prompt_key(prompt: Prompt) -> str:
@@ -32,6 +33,11 @@ def prompt_key(prompt: Prompt) -> str:
     user = _VOLATILE.sub("#", prompt.user)
     blob = json.dumps([prompt.template, prompt.system, user], separators=(",", ":"))
     return hashlib.sha256(blob.encode()).hexdigest()[:24]
+
+
+def child_env(environ) -> dict[str, str]:
+    """The CLI child's env: no API key (the CLI's own login pays) and no forge tokens."""
+    return {k: v for k, v in environ.items() if k not in _CHILD_DROP}
 
 
 class ReplayLLM:
@@ -137,7 +143,7 @@ class CliLLM:
         cancel.raise_if_cancelled()
         # An empty config dir and cwd: no user hooks, memory files or plugins reach the model.
         clean = tempfile.mkdtemp(prefix="redtogreen-cli-")
-        env = {k: v for k, v in os.environ.items() if k != "ANTHROPIC_API_KEY"}
+        env = child_env(os.environ)
         env["CLAUDE_CONFIG_DIR"] = clean
         try:
             return self._run(prompt, cancel, env, clean)

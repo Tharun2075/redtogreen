@@ -41,7 +41,7 @@ def _ensure_fixture(repo: Path) -> None:
         subprocess.run([sys.executable, "-I", "fixture/build_fixture.py"], check=True)
 
 
-def _github_forge(cfg):
+def _github_forge(cfg, config_path: Path | None = None):
     """GitHubForge only when mode is github, a token is set and the repo is allowlisted; else exit."""
     if cfg.mode != "github":
         raise SystemExit(f"GitHub mode needs mode = \"github\" in the config (now {cfg.mode!r}).")
@@ -51,7 +51,8 @@ def _github_forge(cfg):
         raise SystemExit("GitHub mode needs github_repo = \"github:<owner>/<name>\" listed in allowed_repos.")
     from .forge_github import GitHubForge
 
-    return GitHubForge(cfg.github_repo, cfg.allowed_repos, base_branch=cfg.base_branch)
+    reload = (lambda: config_mod.load(config_path).allowed_repos) if config_path else None
+    return GitHubForge(cfg.github_repo, cfg.allowed_repos, base_branch=cfg.base_branch, reload=reload)
 
 
 def _mirror(forge) -> Path:
@@ -63,7 +64,7 @@ def _prepare(args):
     """Load the config, build the fixture (or fetch the GitHub mirror) and pick the sandbox backend."""
     cfg = config_mod.load(Path(args.config))
     if cfg.mode == "github":
-        forge = _github_forge(cfg)
+        forge = _github_forge(cfg, Path(args.config))
         try:
             repo = forge.fetch_mirror(_mirror(forge))
         finally:
@@ -87,7 +88,7 @@ def _agent_run(failure, cfg, repo: Path, args, backend: str, run_id: str):
     from .forge_local import LocalForge
 
     if cfg.mode == "github":
-        forge = _github_forge(cfg)
+        forge = _github_forge(cfg, Path(args.config))
         forge.mirror = repo  # the revert is proven in the sandbox, which reads this copy
     else:
         forge = LocalForge(repo, FORGE_DIR, base_branch=cfg.base_branch)
@@ -122,6 +123,8 @@ def cmd_watch(args) -> int:
     cfg = config_mod.load(Path(args.config))
     if args.github and cfg.mode != "github":
         raise SystemExit(f"watch --github needs mode = \"github\" in the config (now {cfg.mode!r}).")
+    if cfg.mode == "github" and not args.github:
+        raise SystemExit("mode = \"github\" needs watch --github (the plain watcher never sees GitHub pushes).")
     cfg, repo, backend = _prepare(args)
     handle = make_handler(repo, cfg, detect=from_local, new_run_id=new_run_id, backend=backend, base=args.base,
                           start_run=lambda failure, run_id: _agent_run(failure, cfg, repo, args,
@@ -131,7 +134,7 @@ def cmd_watch(args) -> int:
               log=lambda line: print(line, flush=True))
     gh = None
     if args.github:
-        gh = _github_forge(cfg)
+        gh = _github_forge(cfg, Path(args.config))
         inner = handle
 
         def handle(branch, old, new, token):

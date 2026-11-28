@@ -75,6 +75,30 @@ def test_allowlist_rechecked_before_each_write(make) -> None:
     assert t.calls == []
 
 
+def test_allowlist_reread_from_config_before_each_write(monkeypatch) -> None:
+    monkeypatch.setenv("GITHUB_TOKEN", "t0k3n")
+    live = [SPEC]
+    t = FakeTransport()
+    f = GitHubForge(SPEC, [SPEC], transport=t, reload=lambda: list(live))
+    live.clear()  # the operator removed the repo from the config mid-run
+    with pytest.raises(GuardError, match="allowed_repos"):
+        f.open_pr("redtogreen/x", "t", "b")
+    assert t.calls == []
+
+
+def test_unreadable_config_refuses_the_write(monkeypatch) -> None:
+    monkeypatch.setenv("GITHUB_TOKEN", "t0k3n")
+    t = FakeTransport()
+
+    def broken():
+        raise ValueError("bad toml")
+
+    f = GitHubForge(SPEC, [SPEC], transport=t, reload=broken)
+    with pytest.raises(GuardError, match="re-read"):
+        f.open_pr("redtogreen/x", "t", "b")
+    assert t.calls == []
+
+
 def test_missing_token_is_refused(monkeypatch) -> None:
     monkeypatch.delenv("GITHUB_TOKEN", raising=False)
     with pytest.raises(GuardError, match="GITHUB_TOKEN"):
@@ -272,3 +296,26 @@ def test_mirror_refreshed_after_each_push(make, tmp_path, monkeypatch) -> None:
     assert f.revert("redtogreen/r", SHA_A, SHA_B, "m", ("calc/x.py",), ["calc/**"]) == SHA_B
     assert f.commit("redtogreen/r", {"tests/a.py": b"x"}, "m") == SHA_A
     assert fetched == [tmp_path / "m.git"] * 2
+
+
+def test_cli_forge_rereads_the_config_file(tmp_path, monkeypatch) -> None:
+    from redtogreen.cli import _github_forge
+
+    monkeypatch.setenv("GITHUB_TOKEN", TOKEN)
+    toml = tmp_path / "redtogreen.toml"
+    toml.write_text(f'[agent]\nmode = "github"\ngithub_repo = "{SPEC}"\nallowed_repos = ["{SPEC}"]\n')
+    cfg = replace(Config(), mode="github", github_repo=SPEC, allowed_repos=[SPEC], has_github_token=True)
+    f = _github_forge(cfg, toml)
+    f._check()  # still listed: fine
+    toml.write_text('[agent]\nmode = "github"\nallowed_repos = ["local:sample-repo"]\n')
+    with pytest.raises(GuardError, match="allowed_repos"):
+        f._check()
+
+
+def test_watch_in_github_mode_needs_the_github_flag(tmp_path) -> None:
+    from redtogreen.cli import main
+
+    toml = tmp_path / "redtogreen.toml"
+    toml.write_text(f'[agent]\nmode = "github"\ngithub_repo = "{SPEC}"\nallowed_repos = ["{SPEC}"]\n')
+    with pytest.raises(SystemExit, match="--github"):
+        main(["--config", str(toml), "watch", "--once"])

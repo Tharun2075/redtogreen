@@ -72,8 +72,10 @@ class GitHubForge(LocalForge):
     """A forge on one GitHub repo from allowed_repos. Only appends: branches, commits, draft PRs."""
 
     def __init__(self, repo: str, allowed_repos: Iterable[str], base_branch: str = "main", *,
-                 transport: Transport | None = None) -> None:
+                 transport: Transport | None = None,
+                 reload: Callable[[], Iterable[str]] | None = None) -> None:
         self.allowed = list(allowed_repos)
+        self._reload = reload  # re-reads allowed_repos from the config file before each write
         self.spec = repo
         self.slug = check_repo(repo, self.allowed)
         token = os.environ.get("GITHUB_TOKEN", "")
@@ -101,7 +103,12 @@ class GitHubForge(LocalForge):
         return base64.b64encode(f"x-access-token:{self._token}".encode()).decode()
 
     def _check(self) -> None:
-        """Before every write: the repo must still be in allowed_repos."""
+        """Before every write: re-read allowed_repos; the repo must still be listed."""
+        if self._reload is not None:
+            try:
+                self.allowed = list(self._reload())
+            except Exception as e:  # an unreadable config refuses the write
+                raise GuardError(f"allowed_repos could not be re-read: {type(e).__name__}") from None
         check_repo(self.spec, self.allowed)
 
     # git plumbing (LocalForge's index-only steps, pointed at the GitHub remote)

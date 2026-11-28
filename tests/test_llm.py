@@ -91,3 +91,8 @@ def test_cli_never_uses_shell(monkeypatch):
     assert isinstance(seen["args"], list) and seen["args"][0] == "model-cli"
     assert seen["kw"].get("shell") is not True
     assert seen["kw"].get("start_new_session") is True
+
+
+def test_cli_child_env_drops_keys_and_forge_tokens():
+    env = llm_mod.child_env({"PATH": "/bin", "ANTHROPIC_API_KEY": "a", "GITHUB_TOKEN": "g", "GH_TOKEN": "h"})
+    assert env == {"PATH": "/bin"}

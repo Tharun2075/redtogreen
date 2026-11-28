@@ -130,6 +130,8 @@ def test_conflicting_revert_escalates(tmp_path):
     out, forge, head, recs = run_case(tmp_path, repo)
     assert_escalated(out, forge, head, recs, "revert conflicts")
     assert list(refs(repo.bare)) == ["refs/heads/main"]
+    bad = next(r["args"]["bad_sha"] for r in recs if r["step"] == "revert" and "bad_sha" in (r.get("args") or {}))
+    assert "No changes were made" in " ".join(forge.sha_comments(bad))
 
 
 def test_revert_that_breaks_another_test_escalates(tmp_path):
@@ -141,6 +143,10 @@ def test_revert_that_breaks_another_test_escalates(tmp_path):
     assert_escalated(out, forge, head, recs, "did not turn every test green")
     proof = [r for r in recs if r["step"] == "revert" and "green" in (r.get("args") or {})]
     assert proof[0]["args"]["green"] is False and proof[0]["args"]["failing_passed"] == 3
+    bad = proof[0]["args"].get("bad_sha") or next(
+        r["args"]["bad_sha"] for r in recs if r["step"] == "revert" and "bad_sha" in (r.get("args") or {}))
+    note = " ".join(forge.sha_comments(bad))
+    assert "No changes were made" not in note and "revert_own_branch" in note  # the pushed branch is named
 
 
 def test_merge_commit_escalates(tmp_path):

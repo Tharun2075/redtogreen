@@ -129,10 +129,18 @@ def run(failure: Failure, cfg: Config, *, repo: Path, llm, forge, run_id: str | 
 def _escalate(dispatcher: Dispatcher, failure: Failure, out: Outcome, why: str) -> None:
     """Best-effort needs-human comment on the head commit; never raises."""
     try:
-        dispatcher.comment(failure.head_sha, f"needs-human: {why} No changes were made.")
+        dispatcher.comment(failure.head_sha, f"needs-human: {why} {_changes_made(dispatcher)}")
         out.actions.append("comment:needs-human")
     except Exception:
         pass
+
+
+def _changes_made(dispatcher: Dispatcher) -> str:
+    """One sentence naming the forge writes this run actually made before it stopped."""
+    done = list(getattr(dispatcher, "done", []))
+    if not done:
+        return "No changes were made."
+    return "Changes made before stopping: " + ", ".join(done) + ". Please review them."
 
 
 def _loop(failure: Failure, cfg: Config, repo: Path, llm, dispatcher: Dispatcher, ks: KillSwitch,
@@ -206,7 +214,8 @@ def _refuse_revert(dispatcher: Dispatcher, trace: Trace, out: Outcome, verdict: 
     """Escalate a refused revert: needs-human comment on the bad commit with the evidence."""
     trace.emit(step="revert", kind="decided", detail=f"refused: {why}"[:300])
     dispatcher.comment(verdict.bad_sha, f"needs-human: RedToGreen did not revert this commit "
-                       f"({why}). No pull request was opened.\n\n" + quarantine.pr_body(verdict, explanation))
+                       f"({why}). No pull request was opened. {_changes_made(dispatcher)}\n\n"
+                       + quarantine.pr_body(verdict, explanation))
     out.actions.append("comment:needs-human")
     out.status, out.detail = "escalated", f"revert refused: {why}"
 
