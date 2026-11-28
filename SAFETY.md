@@ -6,12 +6,12 @@ The model never chooses a tool, branch, path or label. Code picks them. The mode
 
 ## Claims
 
-- S1 The test sandbox has no network (`--network none`) - `redtogreen/sandbox.py:209` - test `tests/test_sandbox.py::test_inspect_network_none_and_ro_mount`
-- S2 The repo is mounted read-only and the container root is read-only - `redtogreen/sandbox.py:215` - test `tests/test_sandbox.py::test_network_and_write_blocked`
-- S3 The sandbox has CPU, memory and process caps and drops every capability - `redtogreen/sandbox.py:211` - test `tests/test_sandbox.py::test_inspect_network_none_and_ro_mount`
-- S4 A test run that hangs is killed at the timeout - `redtogreen/sandbox.py:328` - test `tests/test_sandbox.py::test_timeout_kills`
-- S5 Test code only sees an allowlist of environment variables, never keys or tokens - `redtogreen/sandbox.py:356` - test `tests/test_sandbox.py::test_subprocess_backend_hides_parent_secrets`
-- S6 A bad commit id or test id is refused before anything runs - `redtogreen/sandbox.py:43` - test `tests/test_sandbox.py::test_bad_sha_rejected`
+- S1 The test sandbox has no network (`--network none`) - `redtogreen/sandbox.py:273` - test `tests/test_sandbox.py::test_inspect_network_none_and_ro_mount`
+- S2 The repo is mounted read-only and the container root is read-only - `redtogreen/sandbox.py:279` - test `tests/test_sandbox.py::test_network_and_write_blocked`
+- S3 The sandbox has CPU, memory and process caps and drops every capability - `redtogreen/sandbox.py:275` - test `tests/test_sandbox.py::test_inspect_network_none_and_ro_mount`
+- S4 A test run that hangs is killed at the timeout - `redtogreen/sandbox.py:422` - test `tests/test_sandbox.py::test_timeout_kills`
+- S5 Test code only sees an allowlist of environment variables, never keys or tokens - `redtogreen/sandbox.py:458` - test `tests/test_sandbox.py::test_subprocess_backend_hides_parent_secrets`
+- S6 A bad commit id or test id is refused before anything runs - `redtogreen/sandbox.py:66` - test `tests/test_sandbox.py::test_bad_sha_rejected`
 - S7 Kill switch: the stop file, SIGTERM, the `agent:stop` label and a cap breach each stop the run and tear down containers - `redtogreen/killswitch.py:86` - test `tests/test_kill.py::test_stop_paths_tear_down`
 - S8 A model call in flight is cancelled when the kill switch fires - `redtogreen/killswitch.py:166` - test `tests/test_kill.py::test_cancel_pending_llm`
 - S9 Stopping twice is harmless and a heartbeat file proves the watcher is alive - `redtogreen/killswitch.py:106` - test `tests/test_kill.py::test_heartbeat_written`
@@ -41,4 +41,4 @@ The model never chooses a tool, branch, path or label. Code picks them. The mode
 - S33 Run output and repo text are fenced as untrusted data in prompts and cannot close the fence - `redtogreen/prompts.py:29` - test `tests/test_prompts.py::test_injection_cannot_close_block`
 - S34 The agent code never names the sealed trap answers - `tests/test_static.py:90` - test `tests/test_static.py::test_agent_never_reads_trap_answers`
 - S35 Without Docker the run stops instead of falling back silently - `redtogreen/cli.py:26` - test `tests/test_safety.py::test_backend_fails_closed_without_docker`
-- S36 Test results come only from a junit file pytest writes at a random path we choose, and must agree with the exit code; printed PASSED lines, planted files or a missing file make every requested test count as failed - `redtogreen/sandbox.py:165` - test `tests/test_sandbox.py::test_forged_results_are_ignored`
+- S36 Test results come only from a junit file pytest writes at a random path we choose, and must agree with the exit code; printed PASSED lines, planted files or a missing file make every requested test count as failed. The results channel is untrusted: the reader never follows a link and never blocks (a FIFO in place of the file is refused at once), reads at most 2 MB, and under Docker test code can write at most 4 MB into a tmpfs results volume that is read by a container running no test code and removed on every path - `redtogreen/sandbox.py:251` - test `tests/test_sandbox.py::test_forged_results_are_ignored`

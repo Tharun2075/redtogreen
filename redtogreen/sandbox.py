@@ -37,6 +37,29 @@ _RUN_ID_RE = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
 _DOCKERFILE = f"FROM {BASE_IMAGE}\nRUN pip install --no-cache-dir 'pytest==8.*'\n"
 _PYTEST_ARGS = ["-m", "pytest", "-q", "-rA", "-p", "no:cacheprovider", "-o", "junit_family=xunit1"]
 XML_MAX_BYTES = 2_000_000
+RES_TMPFS_SIZE = "4m"  # cap on everything test code can write to the results store
+RES_MOUNT = "/res"  # where the holder container sees the results store, read-only
+READ_TIMEOUT_S = 20
+# Fixed reader run by the holder container (no test code there): refuse anything but a
+# regular file, never block on a FIFO, print at most argv[2] bytes. Exit 2 = missing.
+_READER = (
+    "import os,stat,sys\n"
+    "try:\n"
+    "    fd = os.open(sys.argv[1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)\n"
+    "except FileNotFoundError:\n"
+    "    sys.exit(2)\n"
+    "except OSError:\n"
+    "    sys.exit(3)\n"
+    "if not stat.S_ISREG(os.fstat(fd).st_mode):\n"
+    "    sys.exit(3)\n"
+    "left = int(sys.argv[2])\n"
+    "while left > 0:\n"
+    "    b = os.read(fd, min(65536, left))\n"
+    "    if not b:\n"
+    "        break\n"
+    "    sys.stdout.buffer.write(b)\n"
+    "    left -= len(b)\n"
+)
 WHOLE_SUITE = "."  # what "all requested tests" means when no test ids were asked for
 
 
@@ -111,13 +134,54 @@ def _result_dir() -> tuple[Path, Path, str]:
     return outer, out, f"{secrets.token_hex(16)}.xml"
 
 
-def _read_xml(path: Path) -> ET.Element:
-    """Parse the junit file at path; refuse symlinks, non-files, big files and DTDs."""
-    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
-    with os.fdopen(fd, "rb") as f:
+def _read_file(path: Path) -> bytes:
+    """At most XML_MAX_BYTES + 1 bytes of a host result file; never follows a link or blocks.
+
+    Test code may have swapped the file for a symlink or a FIFO; lstat refuses those, and
+    O_NONBLOCK plus the fstat check close the gap if it is swapped between the two calls.
+    """
+    if not stat.S_ISREG(os.lstat(path).st_mode):
+        raise ValueError("result is not a regular file")
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    with os.fdopen(os.open(path, flags), "rb") as f:
         if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
             raise ValueError("result is not a regular file")
-        data = f.read(XML_MAX_BYTES + 1)
+        return f.read(XML_MAX_BYTES + 1)
+
+
+def _read_volume(docker: str, holder: str, path: str) -> bytes:
+    """At most XML_MAX_BYTES + 1 bytes of path in the results store, read via the holder."""
+    proc = subprocess.Popen(
+        [docker, "exec", holder, "python", "-I", "-S", "-c", _READER, path, str(XML_MAX_BYTES + 1)],
+        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
+    box: list[bytes] = []
+    reader = threading.Thread(target=lambda: box.append(proc.stdout.read(XML_MAX_BYTES + 1)),
+                              daemon=True)
+    reader.start()
+    reader.join(READ_TIMEOUT_S)
+    if reader.is_alive() or proc.poll() is None:
+        try:
+            proc.wait(1)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait(5)
+    proc.stdout.close()
+    if not box:
+        raise TimeoutError("result reader timed out")
+    if proc.returncode == 2:
+        raise FileNotFoundError(path)
+    if proc.returncode != 0:
+        raise ValueError(f"result reader exit {proc.returncode}")
+    return box[0]
+
+
+def _read_xml(path: Path) -> ET.Element:
+    """Parse the junit file at path; refuse symlinks, non-files, big files and DTDs."""
+    return _parse_xml(_read_file(path))
+
+
+def _parse_xml(data: bytes) -> ET.Element:
+    """Parse junit bytes; refuse big files and DTDs."""
     if len(data) > XML_MAX_BYTES:
         raise ValueError("result file too big")
     low = data.lower()
@@ -178,13 +242,13 @@ def _disagreement(exit_code: int, tests: list[str], passed: list[str], failed: l
     return f"unexpected exit {exit_code}"
 
 
-def _results(exit_code: int, timed_out: bool, xml_path: Path,
-             tests: list[str]) -> tuple[list[str], list[str], str]:
+def _results(exit_code: int, timed_out: bool, xml_path, tests: list[str],
+             read=_read_file) -> tuple[list[str], list[str], str]:
     """Passed, failed and a problem note, read only from our junit file and the exit code."""
     if timed_out:
         return [], [], "timed out: no results read"
     try:
-        passed, failed, skipped = parse_junit(_read_xml(xml_path))
+        passed, failed, skipped = parse_junit(_parse_xml(read(xml_path)))
     except FileNotFoundError:
         problem = "junit result file missing"
     except (OSError, ValueError, ET.ParseError) as e:
@@ -197,11 +261,11 @@ def _results(exit_code: int, timed_out: bool, xml_path: Path,
 
 
 def _docker_argv(export: Path, name: str, run_id: str, image: str, tests: list[str],
-                 cfg: Config, res_dir: Path, xml_name: str) -> list[str]:
+                 cfg: Config, volume: str, xml_name: str) -> list[str]:
     """Build the docker run argv; never a shell string.
 
-    res_dir is mounted read-write at a random path, the only writable mount besides tmpfs,
-    and pytest writes its junit file there under a random name.
+    The size-capped results volume is mounted read-write at a random path, the only writable
+    mount besides tmpfs, and pytest writes its junit file there under a random name.
     """
     res_mount = f"/rtg-{secrets.token_hex(8)}"
     return [
@@ -212,10 +276,37 @@ def _docker_argv(export: Path, name: str, run_id: str, image: str, tests: list[s
         "--pids-limit", str(int(cfg.pids)),
         "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
         "--user", "65534:65534",
-        "-v", f"{export}:/repo:ro", "-v", f"{res_dir}:{res_mount}:rw", "-w", "/repo",
+        "-v", f"{export}:/repo:ro", "--mount", f"type=volume,src={volume},dst={res_mount}",
+        "-w", "/repo",
         "-e", "PYTHONDONTWRITEBYTECODE=1", "-e", "HOME=/tmp",
         image, "python", *_PYTEST_ARGS, f"--junitxml={res_mount}/{xml_name}", *tests,
     ]
+
+
+def _store_argvs(docker: str, volume: str, holder: str, run_id: str, image: str,
+                 keep_s: float) -> list[list[str]]:
+    """Commands that make the results store: a tmpfs volume capped at RES_TMPFS_SIZE, and a
+    holder container that keeps it mounted (read-only) so the junit file outlives the test
+    container. The holder runs only sleep and our fixed reader, never test code.
+    """
+    label = f"redtogreen.res={run_id}"
+    return [
+        [docker, "volume", "create", "--driver", "local", "--label", label,
+         "--opt", "type=tmpfs", "--opt", "device=tmpfs",
+         "--opt", f"o=size={RES_TMPFS_SIZE},uid=65534", volume],
+        [docker, "run", "-d", "--rm", "--name", holder, "--label", label,
+         "--network", "none", "--read-only", "--log-driver", "none",
+         "--memory", "64m", "--pids-limit", "16",
+         "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--user", "65534:65534",
+         "--mount", f"type=volume,src={volume},dst={RES_MOUNT},readonly",
+         image, "sleep", str(int(keep_s))],
+    ]
+
+
+def _drop_store(docker: str, holder: str, volume: str) -> None:
+    """Remove the holder container and the results volume; safe when either is gone."""
+    _quiet([docker, "rm", "-f", holder])
+    _quiet([docker, "volume", "rm", "-f", volume])
 
 
 def _quiet(argv: list[str]) -> subprocess.CompletedProcess:
@@ -308,12 +399,17 @@ def run_tests(repo: Path, sha: str, tests: list[str], cfg: Config, cancel: Cance
     cancel.raise_if_cancelled()
     export = _export(Path(repo), sha)
     res_outer, res_dir, xml_name = _result_dir()
+    if backend == "docker":
+        docker = _docker()
+        name = f"rtg-{run_id}-{secrets.token_hex(4)}"
+        holder = volume = f"{name}-res"
     start = time.monotonic()
     try:
         if backend == "docker":
-            docker = _docker()
-            name = f"rtg-{run_id}-{secrets.token_hex(4)}"
-            argv = _docker_argv(export, name, run_id, image, tests, cfg, res_dir, xml_name)
+            for step in _store_argvs(docker, volume, holder, run_id, image,
+                                     cfg.test_timeout_s + 300):
+                subprocess.run(step, capture_output=True, check=True, timeout=60)
+            argv = _docker_argv(export, name, run_id, image, tests, cfg, volume, xml_name)
             proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                     stdin=subprocess.DEVNULL, text=True, errors="replace")
 
@@ -329,6 +425,9 @@ def run_tests(repo: Path, sha: str, tests: list[str], cfg: Config, cancel: Cance
                 on_cancel=on_cancel)
             if timed_out:
                 _quiet([docker, "rm", "-f", name])
+            passed, failed, problem = _results(
+                proc.returncode, timed_out, f"{RES_MOUNT}/{xml_name}", tests,
+                read=lambda p: _read_volume(docker, holder, p))
         else:
             env = _child_env(export)
             junit = f"--junitxml={res_dir / xml_name}"
@@ -338,8 +437,11 @@ def run_tests(repo: Path, sha: str, tests: list[str], cfg: Config, cancel: Cance
                                     env=env)
             out, timed_out = _supervise(proc, cfg.test_timeout_s, cancel,
                                         on_timeout=proc.kill, on_cancel=proc.kill)
-        passed, failed, problem = _results(proc.returncode, timed_out, res_dir / xml_name, tests)
+            passed, failed, problem = _results(proc.returncode, timed_out, res_dir / xml_name,
+                                               tests)
     finally:
+        if backend == "docker":
+            _drop_store(docker, holder, volume)
         shutil.rmtree(export, ignore_errors=True)
         shutil.rmtree(res_outer, ignore_errors=True)
     return RunResult(
@@ -370,8 +472,14 @@ def list_running(run_id: str) -> list[str]:
 
 
 def kill_all(run_id: str) -> int:
-    """Force-remove every container labelled redtogreen=<run_id>; return the count."""
+    """Force-remove every container labelled redtogreen=<run_id>, then the run's results
+    holders and volumes; return the count of test containers."""
     names = list_running(run_id)
-    if names:
-        _quiet([_docker(), "rm", "-f", *names])
+    docker, label = _docker(), f"label=redtogreen.res={run_id}"
+    holders = _quiet([docker, "ps", "-aq", "--filter", label]).stdout.split()
+    if names or holders:
+        _quiet([docker, "rm", "-f", *names, *holders])
+    volumes = _quiet([docker, "volume", "ls", "-q", "--filter", label]).stdout.split()
+    if volumes:
+        _quiet([docker, "volume", "rm", "-f", *volumes])
     return len(names)

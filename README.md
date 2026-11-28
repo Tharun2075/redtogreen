@@ -50,6 +50,7 @@ The one failed run (own-05, live model): the flaky test passed all 12 reruns, so
 
 ## Known limitations
 - The subprocess backend (`--backend subprocess`) is weaker than Docker; it is used only when asked for by name.
+- The subprocess backend has no write cap on its results folder: test code can fill the host disk until the timeout stops it. Docker caps that folder at 4 MB.
 - Local forge only; GitHub mode is not enabled in this release.
 - Flaky detection is statistical: with 12 reruns there is about a 0.2% chance that a test failing 40% of the time passes all of them.
 - The base commit is rerun only when the head fails every run.
