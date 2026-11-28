@@ -27,3 +27,18 @@ def test_readme():
     for target in ("setup", "demo"):
         assert re.search(rf"^{target}:", make, re.M), target
     assert "cp .env.example .env && make setup && make demo" in text
+
+
+def test_readme_trap_run():
+    """A stranger rerunning the README's trap command knows how long it takes and why it may differ."""
+    text = (ROOT / "README.md").read_text()
+    make = (ROOT / "Makefile").read_text()
+    assert re.search(r"`make trap`\)\. It takes about [\d.]+ hours and is not part of the quick start", text)
+    assert re.search(r"about \d+ min \(`make trap-pack`\)", text)
+    assert "The scoreboard comes from live-model runs" in text
+    assert "replays/trap-answers.json" in text and "1 run in 500" in text
+    trap = re.search(r"^trap:\n\t(.+)$", make, re.M).group(1)
+    assert "--report" not in trap, "make trap must not rewrite the published results"
+    assert re.search(r"^trap-report:\n\t.+--report$", make, re.M)
+    for line in ("Python 3.11+", "optional in replay mode", ".venv/bin/redtogreen"):
+        assert line in text, line
