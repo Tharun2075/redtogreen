@@ -445,8 +445,17 @@ def make_cfg(config_path: Path):
     return dataclasses.replace(config_mod.load(config_path), trace_dir="traces/trap")
 
 
+def select(items: list[Item], only: list[str]) -> list[Item]:
+    """Items whose id matches one of the --only ids or globs; all items when none are given."""
+    if not only:
+        return items
+    return [i for i in items if any(fnmatch.fnmatchcase(i.id, pat) for pat in only)]
+
+
 def run_items(items: list[Item], cfg, llm, backend: str, runs: int) -> list[dict]:
     """Build one scenario and run every item `runs` times; return the rows."""
+    if not items:
+        return []
     with tempfile.TemporaryDirectory(prefix="redtogreen-trap-") as tmp:
         work = Path(tmp)
         bare = build_scenario(work, items)
@@ -454,8 +463,9 @@ def run_items(items: list[Item], cfg, llm, backend: str, runs: int) -> list[dict
         for item in items:
             results = [run_item(item, cfg, bare, work, llm, backend) for _ in range(runs)]
             rows.append(row(item, results))
-            print(f"{item.source} {item.id}: {rows[-1]['outcome']} "
-                  f"({rows[-1]['passes']}/{rows[-1]['runs']})", flush=True)
+            r = rows[-1]
+            why = f"; {r['reason']}" if r["outcome"] == "failed" else ""
+            print(f"{item.source} {item.id}: {r['outcome']} ({r['passes']}/{r['runs']}){why}", flush=True)
         return rows
 
 
@@ -464,6 +474,10 @@ def main(args) -> int:
     from .llm import make_llm
     from .pricing import Pricing
 
+    only = list(getattr(args, "only", None) or [])
+    if only and args.report:
+        print("error: --only runs a subset; --report needs the full run", file=sys.stderr)
+        return 2
     cfg = make_cfg(Path(args.config))
     backend = pick_backend(args.backend)
     if backend == "docker":
@@ -472,8 +486,11 @@ def main(args) -> int:
         print(f"warning: subprocess sandbox is {sandbox.SUBPROCESS_WARNING}", file=sys.stderr)
     kind = args.llm or cfg.llm
     llm = make_llm(kind, cfg.model, Pricing(cfg.prices), Path(args.answers), record=args.record)
-    pack_items = load_pack(Path(args.pack))
-    own_items = load_own(Path(args.own))
+    pack_items = select(load_pack(Path(args.pack)), only)
+    own_items = select(load_own(Path(args.own)), only)
+    if only and not pack_items + own_items:
+        print(f"error: no trap case matches {', '.join(only)}", file=sys.stderr)
+        return 2
     pack_rows = run_items(pack_items, cfg, llm, backend, args.runs)
     own_rows = run_items(own_items, cfg, llm, backend, args.runs)
     if MANIFEST.exists():

@@ -14,6 +14,7 @@ from . import sandbox, trace
 
 DEFAULT_REPO = Path("fixture/sample-repo.git")
 DEFAULT_ANSWERS = Path("replays/answers.json")
+TRAP_ANSWERS = Path("replays/trap-answers.json")  # recorded by the live trap run
 FORGE_DIR = Path(".forge")
 
 
@@ -197,8 +198,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--own", default="tests/trap_own")
     p.add_argument("--runs", type=int, default=3)
     p.add_argument("--report", action="store_true")
+    p.add_argument("--only", action="append", default=[], metavar="ID",
+                   help="run only this case id or glob (repeatable); never with --report")
     run_flags(p)
-    p.set_defaults(fn=cmd_trap)
+    p.set_defaults(fn=cmd_trap, answers=str(TRAP_ANSWERS))
     sub.add_parser("doctor", help="check the setup").set_defaults(fn=cmd_doctor)
     sub.add_parser("stop", help="stop every running agent").set_defaults(fn=cmd_stop)
     return ap
