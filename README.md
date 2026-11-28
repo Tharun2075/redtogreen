@@ -1,6 +1,6 @@
 # RedToGreen
 
-RedToGreen watches for a red CI build and works out why it failed. It reruns the failing tests in a locked-down sandbox, applies plain rules to say whether the test is flaky, a real regression, or an environment problem, finds the commit that broke it, and then opens a draft PR (for a flaky test) or leaves a comment. A model only writes the explanation text; code makes every decision and every action. It is MIT licensed.
+RedToGreen watches for a red CI build and works out why it failed. It reruns the failing tests in a locked-down sandbox, applies plain rules to say whether the test is flaky, a real regression, or an environment problem, finds the commit that broke it, and then opens a draft PR (a quarantine for a flaky test, a proven revert for a regression) or leaves a comment. A model only writes the explanation text; code makes every decision and every action. It is MIT licensed.
 
 ```
 red CI -> sandbox reruns -> rules classify -> bisect -> PR or comment
@@ -45,6 +45,16 @@ The first pane shows the push, the run and the draft PR it opened. Each push get
 
 ## Reverting a regression
 When bisect names the commit that broke a test, RedToGreen builds a revert of that one commit on its own branch, reruns the failing tests 3 times and the full suite once, and opens a draft PR only if all of it is green. A merge commit, a conflict, a CI or test-config file, a file off the allowlist or a large diff goes to a human instead.
+
+Try it in replay mode on the fixture's regression branch:
+```
+.venv/bin/redtogreen run --head scenario/regression --llm replay
+```
+The last line of a real run:
+```
+RESULT done run=20261128T012028Z-1770ce verdict=REGRESSION bad_sha=c35399f884 pr=PR-1 trace=traces/20261128T012028Z-1770ce.jsonl
+```
+The revert of `c35399f884` (1 file, `calc/ops.py`, 2 lines) sits on branch `redtogreen/revert-c35399f8843e-<run>`; the failing test passed 3/3 and the full suite passed, so PR-1 is a draft PR labelled `regression`, with the proof table in its body. The run id and revert sha change each run. `tests/traces/demo-regression.jsonl` is that run's trace. The repo's `redtogreen.toml` adds the fixture's source folder `calc/**` to `path_allowlist`; the built-in default (`tests/**`, `src/**`, `pytest.ini`, `conftest.py`) leaves it out, so on your own repo list your source folder there or the revert goes to a human.
 
 ## What is live vs replayed
 Replay swaps only the model call. The sandbox, classifier, bisect, guard and forge run live every time.

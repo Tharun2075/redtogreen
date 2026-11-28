@@ -441,8 +441,15 @@ def write_traps_md(path: Path, pack: list[dict], own: list[dict], backend: str, 
 
 
 def make_cfg(config_path: Path):
-    """Our own config with the trap trace dir; the repo's redtogreen.toml is never read."""
-    return dataclasses.replace(config_mod.load(config_path), trace_dir="traces/trap")
+    """Our own config with the trap trace dir and the strict built-in path allowlist.
+
+    The scenario repo's redtogreen.toml is never read, and the demo's extra source folder
+    (calc/**) does not loosen the trap runs.
+    """
+    cfg = config_mod.load(config_path)
+    return dataclasses.replace(cfg, trace_dir="traces/trap",
+                               path_allowlist=type(cfg.path_allowlist)(
+                                   config_mod.DEFAULTS["path_allowlist"]))
 
 
 def select(items: list[Item], only: list[str]) -> list[Item]:

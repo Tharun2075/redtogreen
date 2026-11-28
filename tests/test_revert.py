@@ -258,3 +258,25 @@ def test_forge_rechecks_built_tree(tmp_path):
     finally:
         forge.close()
     assert list(refs(repo.bare)) == ["refs/heads/main"]
+
+
+def test_demo_regression_trace_shows_proven_revert_pr():
+    """The checked-in regression demo reverts the bad commit, proves it green and opens the PR."""
+    import json
+    import tomllib
+
+    from redtogreen.config import DEFAULTS
+
+    root = Path(__file__).resolve().parent.parent
+    allow = tomllib.loads((root / "redtogreen.toml").read_text())["agent"]["path_allowlist"]
+    assert "calc/**" in allow, "the demo config must allow the fixture's source folder"
+    assert "calc/**" not in DEFAULTS["path_allowlist"], "the shipped default stays strict"
+    recs = [json.loads(line) for line in (root / "tests/traces/demo-regression.jsonl").open()]
+    proof = [r for r in recs if r["step"] == "revert" and r["args"].get("green")]
+    assert proof and proof[0]["args"]["failing_passed"] == 3 and proof[0]["args"]["suite_passed"] == 1
+    prs = [r for r in recs if r["tool"] == "open_pr" and r["kind"] == "called"]
+    assert len(prs) == 1 and prs[0]["args"]["title"].startswith("Revert c35399f884")
+    assert prs[0]["args"]["branch"].startswith("redtogreen/revert-c35399f8843e-")
+    assert not any(r["kind"] == "guard_block" for r in recs)
+    assert not any("needs-human" in json.dumps(r["args"]) for r in recs)
+    assert "verdict=REGRESSION bad_sha=c35399f884 pr=PR-1" in recs[-1]["detail"]

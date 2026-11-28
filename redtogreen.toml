@@ -1,4 +1,5 @@
-# RedToGreen settings. Every key is optional; these are the defaults.
+# RedToGreen settings. Every key is optional; these are the defaults, except path_allowlist,
+# which also allows the sample fixture's source folder calc/.
 [agent]
 # Run
 mode = "local"                 # "local" or "github"
@@ -18,7 +19,8 @@ pids = 128
 test_timeout_s = 60
 
 # Scope
-path_allowlist = ["tests/**", "src/**", "pytest.ini", "conftest.py"]
+# calc/** is the sample fixture's source folder; the built-in default leaves it out
+path_allowlist = ["tests/**", "src/**", "pytest.ini", "conftest.py", "calc/**"]
 allowed_repos = ["local:sample-repo"]
 base_branch = "main"
 

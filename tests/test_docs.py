@@ -42,3 +42,15 @@ def test_readme_trap_run():
     assert re.search(r"^trap-report:\n\t.+--report$", make, re.M)
     for line in ("Python 3.11+", "optional in replay mode", ".venv/bin/redtogreen"):
         assert line in text, line
+
+
+def test_readme_regression_demo():
+    """The README's regression demo line is the one the checked-in demo trace ends with."""
+    import json
+    text = (ROOT / "README.md").read_text()
+    last = json.loads((ROOT / "tests/traces/demo-regression.jsonl").read_text().splitlines()[-1])
+    line = last["detail"].replace(f"trace=traces/{last['run_id']}.jsonl", "").strip()
+    assert line.startswith("RESULT done") and "pr=PR-1" in line
+    assert line in text
+    assert "redtogreen run --head scenario/regression --llm replay" in text
+    assert "calc/**" in text
