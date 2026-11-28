@@ -106,7 +106,7 @@ Every trap-pack run cited in [tests/trap-pack/RESULTS.md](tests/trap-pack/RESULT
 Check any of them offline, with no key: `redtogreen replay traces/<id>.jsonl --check`.
 
 ## Data and compliance notes
-- All data is synthetic data built by `fixture/build_fixture.py`; the agent handles no personal data.
+- All data is synthetic data built by `fixture/build_fixture.py`; the agent handles no personal data, which keeps data minimisation simple under the Digital Personal Data Protection Act (DPDP).
 - The agent never fetches web pages, so robots.txt and terms of service do not come into play.
 - There are no users and no minors; no consent flow is needed.
 - This is a developer tool, not legal advice.
