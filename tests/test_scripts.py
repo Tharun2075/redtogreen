@@ -92,6 +92,22 @@ def test_safety_refs_missing_file(tmp_path):
     assert r.returncode == 1 and "Fix: write SAFETY.md" in r.stdout
 
 
+def test_safety_refs_table_checked(tmp_path):
+    files = {
+        "redtogreen/g.py": "a = 1\nb = 2\n",
+        "tests/test_x.py": "def test_one():\n    pass\n",
+        "SAFETY.md": (
+            "## At a glance\n"
+            "| Guardrails | `redtogreen/g.py:9` | `tests/test_x.py::test_one` | `traces/none.jsonl` |\n"
+            "## Claims\n"
+            "- S1 no force - `redtogreen/g.py:2` - test `tests/test_x.py::test_one`\n"
+        ),
+    }
+    r = _run("check_safety_refs.py", _repo(tmp_path, files))
+    assert r.returncode == 1
+    assert "past the end" in r.stdout and "traces/none.jsonl not found" in r.stdout
+    assert "needs 4 rows" in r.stdout
+
 def test_safety_refs_bad_refs(tmp_path):
     files = {
         "redtogreen/g.py": "a = 1\n",

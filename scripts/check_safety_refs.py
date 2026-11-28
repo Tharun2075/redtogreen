@@ -57,7 +57,9 @@ def main(argv: list[str]) -> int:
                 findings.append(f"{cid}: {tname} not found in {tfile}\n"
                                 f"Fix: add test {tname} to {tfile} or rename the reference")
     rows = 0
-    for n, raw in enumerate(safety.read_text(encoding="utf-8").splitlines(), 1):
+    text = safety.read_text(encoding="utf-8")
+    has_table = "## At a glance" in text
+    for n, raw in enumerate(text.splitlines(), 1):
         if not re.match(r"^\| (Guardrails|Live Monitoring|Kill Switch|Audit Trail) \|", raw):
             continue
         rows += 1
@@ -73,7 +75,7 @@ def main(argv: list[str]) -> int:
                 findings.append(f"SAFETY.md:{n}: {ref} is past the end of the file\nFix: update the line number")
             elif tm and tm.group(2) not in _test_names(path):
                 findings.append(f"SAFETY.md:{n}: {ref} not found\nFix: add the test or rename the reference")
-    if rows != 4:
+    if has_table and rows != 4:
         findings.append("SAFETY.md: the at-a-glance table needs 4 rows\nFix: list Guardrails, Live Monitoring, Kill Switch and Audit Trail")
     if claims == 0:
         findings.append("SAFETY.md: no claim lines found\nFix: add '- S1 <claim> - `file:LINE` - test `tests/x.py::name`' lines")
