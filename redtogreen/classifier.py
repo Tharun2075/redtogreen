@@ -38,8 +38,14 @@ ENV_PATTERNS: dict[str, re.Pattern[str]] = {
 
 
 def _fails(r: RunResult) -> bool:
-    """True when the run finished and something failed."""
-    return not r.timed_out and (r.exit != 0 or bool(r.failed))
+    """True when the run finished and something failed.
+
+    A timed-out run counts only when the sandbox read failures from its finished junit file
+    (the session ended red, then overran the wall cap in teardown); it never counts as a pass.
+    """
+    if r.timed_out:
+        return bool(r.failed)
+    return r.exit != 0 or bool(r.failed)
 
 
 def _passes(r: RunResult) -> bool:

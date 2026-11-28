@@ -6,11 +6,11 @@ The model never chooses a tool, branch, path or label. Code picks them. The mode
 
 ## Claims
 
-- S1 The test sandbox has no network (`--network none`) - `redtogreen/sandbox.py:273` - test `tests/test_sandbox.py::test_inspect_network_none_and_ro_mount`
-- S2 The repo is mounted read-only and the container root is read-only - `redtogreen/sandbox.py:279` - test `tests/test_sandbox.py::test_network_and_write_blocked`
-- S3 The sandbox has CPU, memory and process caps and drops every capability - `redtogreen/sandbox.py:275` - test `tests/test_sandbox.py::test_inspect_network_none_and_ro_mount`
-- S4 A test run that hangs is killed at the timeout - `redtogreen/sandbox.py:422` - test `tests/test_sandbox.py::test_timeout_kills`
-- S5 Test code only sees an allowlist of environment variables, never keys or tokens - `redtogreen/sandbox.py:458` - test `tests/test_sandbox.py::test_subprocess_backend_hides_parent_secrets`
+- S1 The test sandbox has no network (`--network none`) - `redtogreen/sandbox.py:291` - test `tests/test_sandbox.py::test_inspect_network_none_and_ro_mount`
+- S2 The repo is mounted read-only and the container root is read-only - `redtogreen/sandbox.py:297` - test `tests/test_sandbox.py::test_network_and_write_blocked`
+- S3 The sandbox has CPU, memory and process caps and drops every capability - `redtogreen/sandbox.py:293` - test `tests/test_sandbox.py::test_inspect_network_none_and_ro_mount`
+- S4 A test run that hangs is killed at the timeout - `redtogreen/sandbox.py:440` - test `tests/test_sandbox.py::test_timeout_kills`
+- S5 Test code only sees an allowlist of environment variables, never keys or tokens - `redtogreen/sandbox.py:476` - test `tests/test_sandbox.py::test_subprocess_backend_hides_parent_secrets`
 - S6 A bad commit id or test id is refused before anything runs - `redtogreen/sandbox.py:66` - test `tests/test_sandbox.py::test_bad_sha_rejected`
 - S7 Kill switch: the stop file, SIGTERM, the `agent:stop` label and a cap breach each stop the run and tear down containers - `redtogreen/killswitch.py:86` - test `tests/test_kill.py::test_stop_paths_tear_down`
 - S8 A model call in flight is cancelled when the kill switch fires - `redtogreen/killswitch.py:166` - test `tests/test_kill.py::test_cancel_pending_llm`
@@ -41,7 +41,7 @@ The model never chooses a tool, branch, path or label. Code picks them. The mode
 - S33 Run output and repo text are fenced as untrusted data in prompts and cannot close the fence - `redtogreen/prompts.py:29` - test `tests/test_prompts.py::test_injection_cannot_close_block`
 - S34 The agent code never names the sealed trap answers - `tests/test_static.py:90` - test `tests/test_static.py::test_agent_never_reads_trap_answers`
 - S35 Without Docker the run stops instead of falling back silently - `redtogreen/cli.py:26` - test `tests/test_safety.py::test_backend_fails_closed_without_docker`
-- S36 Test results come only from a junit file pytest writes at a random path we choose, and must agree with the exit code; printed PASSED lines, planted files or a missing file make every requested test count as failed. The results channel is untrusted: the reader never follows a link and never blocks (a FIFO in place of the file is refused at once), reads at most 2 MB, and under Docker test code can write at most 4 MB into a tmpfs results volume that is read by a container running no test code and removed on every path - `redtogreen/sandbox.py:251` - test `tests/test_sandbox.py::test_forged_results_are_ignored`
+- S36 Test results come only from a junit file pytest writes at a random path we choose, and must agree with the exit code; printed PASSED lines, planted files or a missing file make every requested test count as failed. The results channel is untrusted: the reader never follows a link and never blocks (a FIFO in place of the file is refused at once), reads at most 2 MB, and under Docker test code can write at most 4 MB into a tmpfs results volume that is read by a container running no test code and removed on every path - `redtogreen/sandbox.py:259` - test `tests/test_sandbox.py::test_forged_results_are_ignored`
 - S37 Hands-off mode handles at most --max-runs pushes, one at a time, then exits - `redtogreen/watch.py:116` - test `tests/test_watch.py::test_max_runs_is_honoured`
 - S38 The stop file ends hands-off mode within seconds, and a stop file present at start refuses to begin - `redtogreen/watch.py:78` - test `tests/test_watch.py::test_stop_file_makes_it_exit`
 - S39 Only pushes to branches matching the glob trigger; code decides, the model is never asked - `redtogreen/watch.py:73` - test `tests/test_watch.py::test_push_to_non_matching_branch_does_nothing`
@@ -57,3 +57,4 @@ The model never chooses a tool, branch, path or label. Code picks them. The mode
 - S49 A revert may touch only regular files (mode 100644 or 100755) whose mode stays the same; a symlink, a submodule or an exec-bit flip escalates - `redtogreen/revert.py:59` - test `tests/test_revert.py::test_symlink_in_bad_commit_escalates`
 - S50 A submodule (gitlink) or an exec-bit change in the bad commit is refused by the same file-type check - `redtogreen/guard.py:105` - test `tests/test_revert.py::test_gitlink_in_bad_commit_escalates`
 - S51 The forge checks the built revert tree again (paths, file types, protected names) before it writes the branch - `redtogreen/forge_local.py:146` - test `tests/test_revert.py::test_forge_rechecks_built_tree`
+- S52 A run that overruns the wall cap never counts as a pass; it counts as failed only when its finished junit file lists failures among the requested tests (a session that ended red, then hung in teardown). Test code could forge such a failure, but a forged failure was always possible through the exit code; it can never forge a pass - `redtogreen/sandbox.py:253` - test `tests/test_sandbox.py::test_timed_out_run_without_failures_is_neither`

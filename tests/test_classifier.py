@@ -92,6 +92,19 @@ def test_timeouts_unknown():
     assert classify([bad()] * 3, [ok(), slow()], CFG).kind == "UNKNOWN"
 
 
+def slow_red() -> RunResult:
+    """A session that finished with T failed, then overran the wall cap in teardown."""
+    return RunResult(124, [], [T], 60.0, Untrusted(""), True,
+                     "session finished with failures, then overran the wall cap")
+
+
+def test_timed_out_run_with_junit_failures_counts_failed():
+    assert classifier._fails(slow_red()) and not classifier._passes(slow_red())
+    assert not classifier._fails(slow()) and not classifier._passes(slow())
+    v = classify([slow_red(), ok(), slow_red(), ok()], [], Config())
+    assert v.kind == "FLAKY" and v.fails == 2
+
+
 def test_timeout_with_flaky_rule_still_flaky():
     assert classify([ok(), bad(), slow()], [], CFG).kind == "FLAKY"
 
