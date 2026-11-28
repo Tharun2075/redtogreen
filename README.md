@@ -53,5 +53,6 @@ The one failed run (own-05, live model): the flaky test passed all 12 reruns, so
 - Local forge only; GitHub mode is not enabled in this release.
 - Flaky detection is statistical: with 12 reruns there is about a 0.2% chance that a test failing 40% of the time passes all of them.
 - The base commit is rerun only when the head fails every run.
+- Test code runs inside the same pytest process that writes the results file, so with deliberate effort it could still forge a result; the random results path and the exit-code agreement check raise the bar but do not close it.
 
 AI coding assistants were used during development (allowed by the rules).

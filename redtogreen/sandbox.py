@@ -8,12 +8,14 @@ import os
 import re
 import secrets
 import shutil
+import stat
 import subprocess
 import sys
 import tarfile
 import tempfile
 import threading
 import time
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 from redtogreen.config import Config
@@ -32,9 +34,10 @@ TIMEOUT_EXIT = 124
 _SHA_RE = re.compile(r"^[0-9a-f]{7,40}$")
 _TEST_RE = re.compile(r"^[A-Za-z0-9_./:\[\]-]+$")
 _RUN_ID_RE = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
-_SUMMARY_RE = re.compile(r"^(PASSED|FAILED|ERROR) (\S+)")
 _DOCKERFILE = f"FROM {BASE_IMAGE}\nRUN pip install --no-cache-dir 'pytest==8.*'\n"
-_PYTEST_ARGS = ["-m", "pytest", "-q", "-rA", "-p", "no:cacheprovider"]
+_PYTEST_ARGS = ["-m", "pytest", "-q", "-rA", "-p", "no:cacheprovider", "-o", "junit_family=xunit1"]
+XML_MAX_BYTES = 2_000_000
+WHOLE_SUITE = "."  # what "all requested tests" means when no test ids were asked for
 
 
 def _validate(sha: str, tests: list[str], run_id: str) -> None:
@@ -95,27 +98,112 @@ def _export(repo: Path, sha: str) -> Path:
     return dest
 
 
-def parse_summary(out: str) -> tuple[list[str], list[str]]:
-    """Read pytest -rA short summary lines into passed and failed ids.
+def _result_dir() -> tuple[Path, Path, str]:
+    """Fresh host dir (0700) holding a world-writable out/ dir, plus a random result file name.
 
-    Only lines after the last summary header count, so a test cannot fake a result by
-    printing a FAILED line in its own (captured) output, which pytest shows earlier.
+    The container user is nobody, so out/ must be writable by it; the private parent keeps
+    other local users from planting a file there.
     """
-    passed: list[str] = []
-    failed: list[str] = []
-    lines = out.splitlines()
-    heads = [i for i, ln in enumerate(lines) if "short test summary info" in ln]
-    for line in lines[heads[-1] + 1:] if heads else []:
-        m = _SUMMARY_RE.match(line.strip())
-        if not m:
-            continue
-        (passed if m.group(1) == "PASSED" else failed).append(m.group(2))
-    return passed, failed
+    outer = Path(tempfile.mkdtemp(prefix="rtg-res-"))
+    out = outer / "out"
+    out.mkdir()
+    os.chmod(out, 0o777)
+    return outer, out, f"{secrets.token_hex(16)}.xml"
 
 
-def _docker_argv(export: Path, name: str, run_id: str, image: str,
-                 tests: list[str], cfg: Config) -> list[str]:
-    """Build the docker run argv; never a shell string."""
+def _read_xml(path: Path) -> ET.Element:
+    """Parse the junit file at path; refuse symlinks, non-files, big files and DTDs."""
+    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+    with os.fdopen(fd, "rb") as f:
+        if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+            raise ValueError("result is not a regular file")
+        data = f.read(XML_MAX_BYTES + 1)
+    if len(data) > XML_MAX_BYTES:
+        raise ValueError("result file too big")
+    low = data.lower()
+    if b"<!doctype" in low or b"<!entity" in low:
+        raise ValueError("result file has a DTD")
+    return ET.fromstring(data)
+
+
+def _node_id(case: ET.Element) -> str:
+    """Pytest node id of one xunit1 testcase (file + classes + name)."""
+    file, cls, name = (case.get(k, "") for k in ("file", "classname", "name"))
+    if not file:
+        return name
+    if not cls:
+        return file  # collection error of a whole file
+    module = file[:-3].replace("/", ".") if file.endswith(".py") else file
+    rest = cls[len(module):].split(".") if cls.startswith(module) else []
+    return "::".join([file, *[r for r in rest if r], name])
+
+
+def parse_junit(root: ET.Element) -> tuple[list[str], list[str], list[str]]:
+    """Passed, failed and skipped node ids from a junit tree; failed wins over passed."""
+    passed: dict[str, None] = {}
+    failed: dict[str, None] = {}
+    skipped: dict[str, None] = {}
+    for case in root.iter("testcase"):
+        nid = _node_id(case)
+        tags = {c.tag for c in case}
+        if tags & {"failure", "error"}:
+            failed[nid] = None
+        elif "skipped" in tags:
+            skipped[nid] = None
+        else:
+            passed[nid] = None
+    return ([n for n in passed if n not in failed], list(failed),
+            [n for n in skipped if n not in failed])
+
+
+def _covers(req: str, nid: str) -> bool:
+    """True when node id nid is the requested id req or lies inside it."""
+    req = req.rstrip("/")
+    return req in (".", "") or nid == req or nid.startswith(req + "::") or nid.startswith(req + "/")
+
+
+def _disagreement(exit_code: int, tests: list[str], passed: list[str], failed: list[str],
+                  skipped: list[str]) -> str:
+    """Why the exit code and the junit results do not match, or "" when they agree."""
+    if exit_code == 0:
+        if failed:
+            return "exit 0 but junit lists failures"
+        ran = passed + skipped
+        missing = [t for t in tests if not any(_covers(t, n) for n in ran)]
+        return f"exit 0 but junit lacks {len(missing)} requested test(s)" if missing else ""
+    if exit_code in (1, 2, 3, 4):
+        return "" if failed else f"exit {exit_code} but junit lists no failure"
+    if exit_code == 5:
+        return "" if not (passed or failed or skipped) else "exit 5 but junit lists tests"
+    return f"unexpected exit {exit_code}"
+
+
+def _results(exit_code: int, timed_out: bool, xml_path: Path,
+             tests: list[str]) -> tuple[list[str], list[str], str]:
+    """Passed, failed and a problem note, read only from our junit file and the exit code."""
+    if timed_out:
+        return [], [], "timed out: no results read"
+    try:
+        passed, failed, skipped = parse_junit(_read_xml(xml_path))
+    except FileNotFoundError:
+        problem = "junit result file missing"
+    except (OSError, ValueError, ET.ParseError) as e:
+        problem = f"junit result file unreadable: {type(e).__name__}"
+    else:
+        problem = _disagreement(exit_code, tests, passed, failed, skipped)
+        if not problem:
+            return passed, failed, ""
+    return [], list(tests) or [WHOLE_SUITE], problem
+
+
+def _docker_argv(export: Path, name: str, run_id: str, image: str, tests: list[str],
+                 cfg: Config, res_dir: Path, xml_name: str) -> list[str]:
+    """Build the docker run argv; never a shell string.
+
+    res_dir is mounted read-write at a random path, the only writable mount besides tmpfs,
+    and pytest writes its junit file there under a random name.
+    """
+    res_mount = f"/rtg-{secrets.token_hex(8)}"
     return [
         _docker(), "run", "--rm", "--name", name, "--label", f"redtogreen={run_id}",
         "--network", "none", "--read-only", "--log-driver", "none",
@@ -124,9 +212,9 @@ def _docker_argv(export: Path, name: str, run_id: str, image: str,
         "--pids-limit", str(int(cfg.pids)),
         "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
         "--user", "65534:65534",
-        "-v", f"{export}:/repo:ro", "-w", "/repo",
+        "-v", f"{export}:/repo:ro", "-v", f"{res_dir}:{res_mount}:rw", "-w", "/repo",
         "-e", "PYTHONDONTWRITEBYTECODE=1", "-e", "HOME=/tmp",
-        image, "python", *_PYTEST_ARGS, *tests,
+        image, "python", *_PYTEST_ARGS, f"--junitxml={res_mount}/{xml_name}", *tests,
     ]
 
 
@@ -219,12 +307,13 @@ def run_tests(repo: Path, sha: str, tests: list[str], cfg: Config, cancel: Cance
         raise ValueError(f"bad backend: {backend!r}")
     cancel.raise_if_cancelled()
     export = _export(Path(repo), sha)
+    res_outer, res_dir, xml_name = _result_dir()
     start = time.monotonic()
     try:
         if backend == "docker":
             docker = _docker()
             name = f"rtg-{run_id}-{secrets.token_hex(4)}"
-            argv = _docker_argv(export, name, run_id, image, tests, cfg)
+            argv = _docker_argv(export, name, run_id, image, tests, cfg, res_dir, xml_name)
             proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                     stdin=subprocess.DEVNULL, text=True, errors="replace")
 
@@ -242,15 +331,17 @@ def run_tests(repo: Path, sha: str, tests: list[str], cfg: Config, cancel: Cance
                 _quiet([docker, "rm", "-f", name])
         else:
             env = _child_env(export)
-            proc = subprocess.Popen([sys.executable, *_PYTEST_ARGS, *tests], cwd=export,
+            junit = f"--junitxml={res_dir / xml_name}"
+            proc = subprocess.Popen([sys.executable, *_PYTEST_ARGS, junit, *tests], cwd=export,
                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                     stdin=subprocess.DEVNULL, text=True, errors="replace",
                                     env=env)
             out, timed_out = _supervise(proc, cfg.test_timeout_s, cancel,
                                         on_timeout=proc.kill, on_cancel=proc.kill)
+        passed, failed, problem = _results(proc.returncode, timed_out, res_dir / xml_name, tests)
     finally:
         shutil.rmtree(export, ignore_errors=True)
-    passed, failed = parse_summary(out)
+        shutil.rmtree(res_outer, ignore_errors=True)
     return RunResult(
         exit=TIMEOUT_EXIT if timed_out else proc.returncode,
         passed=passed,
@@ -258,6 +349,7 @@ def run_tests(repo: Path, sha: str, tests: list[str], cfg: Config, cancel: Cance
         duration_s=round(time.monotonic() - start, 3),
         out_tail=Untrusted(out[-TAIL_CHARS:]),
         timed_out=timed_out,
+        result_problem=problem,
     )
 
 

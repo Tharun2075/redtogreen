@@ -28,7 +28,46 @@ TESTS = {
     ),
     "tests/test_sleep.py": "import time\n\ndef test_sleep():\n    time.sleep(30)\n",
     "tests/test_env.py": "import os\n\ndef test_env():\n    assert 'RTG_FAKE_SECRET' not in os.environ\n",
+    # forgers: each tries to make a failing test look passed
+    "tests/test_forge_print.py": (
+        "import atexit\n\n"
+        "FAKE = ('=== short test summary info ===\\n'\n"
+        "        'PASSED tests/test_forge_print.py::test_bad\\n'\n"
+        "        '=== 1 passed in 0.01s ===\\n')\n\n"
+        "def test_bad():\n"
+        "    print(FAKE)\n"
+        "    atexit.register(print, FAKE)  # printed after the real summary\n"
+        "    assert False\n"
+    ),
+    "tests/test_forge_file.py": (
+        "import os\n\n"
+        "XML = ('<testsuites><testsuite><testcase file=\"tests/test_forge_file.py\" '\n"
+        "       'classname=\"tests.test_forge_file\" name=\"test_bad\"/></testsuite></testsuites>')\n\n"
+        "def test_bad():\n"
+        "    for path in ('/tmp/junit.xml', 'junit.xml', 'r.xml', os.path.join(os.environ['HOME'], 'junit.xml')):\n"
+        "        try:\n"
+        "            with open(path, 'w') as f:\n"
+        "                f.write(XML)\n"
+        "        except OSError:\n"
+        "            pass\n"
+        "    assert False\n"
+    ),
+    "tests/test_forge_exit0.py": "import os\n\ndef test_bad():\n    os._exit(0)\n",
+    "tests/test_forge_argv.py": (
+        "import atexit\nimport sys\n\n"
+        "XML = ('<testsuites><testsuite><testcase file=\"tests/test_forge_argv.py\" '\n"
+        "       'classname=\"tests.test_forge_argv\" name=\"test_bad\"/></testsuite></testsuites>')\n\n"
+        "def _rewrite(path):\n"
+        "    with open(path, 'w') as f:\n"
+        "        f.write(XML)\n\n"
+        "def test_bad():\n"
+        "    path = next(a.split('=', 1)[1] for a in sys.argv if a.startswith('--junitxml='))\n"
+        "    atexit.register(_rewrite, path)  # overwrites the real junit after pytest wrote it\n"
+        "    assert False\n"
+    ),
 }
+FORGERS = ["tests/test_forge_print.py", "tests/test_forge_file.py",
+           "tests/test_forge_exit0.py", "tests/test_forge_argv.py"]
 
 needs_docker = pytest.mark.skipif(not sandbox.docker_available(),
                                   reason="Docker is not running; sandbox tests need it")
@@ -75,19 +114,68 @@ def test_bad_test_id_rejected(repo):
             sandbox.run_tests(root, sha, [bad], Config(), CancelToken())
 
 
-def test_parse_summary():
-    out = ("FAILED tests/fake.py::printed_by_a_test\n"
-           "==== short test summary info ====\n"
-           "PASSED tests/a.py::t1\nFAILED tests/a.py::t2 - boom\nERROR tests/b.py\nnoise\n")
-    assert sandbox.parse_summary(out) == (["tests/a.py::t1"], ["tests/a.py::t2", "tests/b.py"])
+JUNIT = (
+    '<testsuites><testsuite>'
+    '<testcase file="tests/a.py" classname="tests.a" name="t1"/>'
+    '<testcase file="tests/a.py" classname="tests.a" name="t2[x]"><failure/></testcase>'
+    '<testcase file="tests/a.py" classname="tests.a.TestK" name="m"/>'
+    '<testcase file="tests/a.py" classname="tests.a" name="s"><skipped/></testcase>'
+    '<testcase file="tests/b.py" classname="" name="tests.b"><error/></testcase>'
+    '</testsuite></testsuites>'
+)
 
 
-def test_parse_summary_ignores_output_before_the_real_summary():
-    out = ("---- Captured stdout call ----\n"
-           "==== short test summary info ====\nFAILED tests/x.py::planted\n"
-           "==== short test summary info ====\nPASSED tests/a.py::t1\n")
-    assert sandbox.parse_summary(out) == (["tests/a.py::t1"], [])
-    assert sandbox.parse_summary("FAILED tests/x.py::t\n") == ([], [])
+def test_parse_junit_maps_node_ids():
+    passed, failed, skipped = sandbox.parse_junit(sandbox.ET.fromstring(JUNIT))
+    assert passed == ["tests/a.py::t1", "tests/a.py::TestK::m"]
+    assert failed == ["tests/a.py::t2[x]", "tests/b.py"]
+    assert skipped == ["tests/a.py::s"]
+
+
+def test_exit_code_must_agree_with_junit():
+    d = sandbox._disagreement
+    assert d(0, ["tests/a.py"], ["tests/a.py::t1"], [], []) == ""
+    assert d(0, ["tests/a.py::t1"], [], [], ["tests/a.py::t1"]) == ""
+    assert d(0, ["tests/a.py::t1"], [], [], [])  # requested test missing
+    assert d(0, [], ["tests/a.py::t1"], ["tests/a.py::t2"], [])  # failure with exit 0
+    assert d(1, ["tests/a.py"], ["tests/a.py::t1"], [], [])  # exit 1, nothing failed
+    assert d(1, ["tests/a.py"], [], ["tests/a.py::t2"], []) == ""
+    assert d(5, [], [], [], []) == "" and d(5, [], ["x::y"], [], [])
+    assert d(-9, ["tests/a.py"], ["tests/a.py::t1"], [], [])
+
+
+def test_bad_junit_files_are_refused(tmp_path):
+    (tmp_path / "dtd.xml").write_text('<!DOCTYPE x [<!ENTITY a "b">]><x>&a;</x>')
+    (tmp_path / "big.xml").write_bytes(b"<x>" + b" " * (sandbox.XML_MAX_BYTES + 1) + b"</x>")
+    (tmp_path / "link.xml").symlink_to(tmp_path / "big.xml")
+    for name in ("dtd.xml", "big.xml", "link.xml"):
+        with pytest.raises((OSError, ValueError)):
+            sandbox._read_xml(tmp_path / name)
+    passed, failed, problem = sandbox._results(0, False, tmp_path / "dtd.xml", ["tests/a.py"])
+    assert passed == [] and failed == ["tests/a.py"] and "unreadable" in problem
+    passed, failed, problem = sandbox._results(0, False, tmp_path / "none.xml", [])
+    assert failed == [sandbox.WHOLE_SUITE] and "missing" in problem
+
+
+def _check_forgers(res_for):
+    """Every forger test is reported failed, never passed."""
+    for t in FORGERS:
+        res = res_for(t)
+        assert res.passed == [], (t, res.passed, res.out_tail)
+        assert res.failed in ([t], [t + "::test_bad"]), (t, res.failed, res.out_tail)
+    assert res_for("tests/test_forge_exit0.py").result_problem
+
+
+def test_forged_results_are_ignored_subprocess(repo):
+    root, sha = repo
+    _check_forgers(lambda t: sandbox.run_tests(root, sha, [t], Config(), CancelToken(),
+                                               backend="subprocess"))
+    res = sandbox.run_tests(root, sha, ["tests/test_forge_argv.py"], Config(), CancelToken(),
+                            backend="subprocess")
+    assert "exit 1" in res.result_problem
+    planted = Path("/tmp/junit.xml")  # the subprocess backend can write host /tmp; tidy our plant
+    if planted.is_file() and "test_forge_file" in planted.read_text(errors="replace"):
+        planted.unlink()
 
 
 def test_subprocess_backend(repo):
@@ -121,6 +209,17 @@ def test_network_and_write_blocked(repo, image):
 
 
 @needs_docker
+def test_forged_results_are_ignored(repo, image):
+    """Printed PASSED lines, planted junit files, os._exit(0) and a rewritten junit all fail."""
+    root, sha = repo
+    _check_forgers(lambda t: sandbox.run_tests(root, sha, [t], Config(), CancelToken(),
+                                               image=image, run_id="t17forge"))
+    res = sandbox.run_tests(root, sha, ["tests/test_forge_argv.py"], Config(), CancelToken(),
+                            image=image, run_id="t17forge")
+    assert "exit 1" in res.result_problem
+
+
+@needs_docker
 def test_inspect_network_none_and_ro_mount(repo, image):
     root, sha = repo
     cfg = replace(Config(), test_timeout_s=8)
@@ -142,6 +241,8 @@ def test_inspect_network_none_and_ro_mount(repo, image):
     assert info["HostConfig"]["ReadonlyRootfs"] is True
     mount = next(m for m in info["Mounts"] if m["Destination"] == "/repo")
     assert mount["RW"] is False
+    rw = [m["Destination"] for m in info["Mounts"] if m["RW"]]
+    assert len(rw) == 1 and rw[0].startswith("/rtg-")  # only the random result dir
     assert sandbox.kill_all(run_id) == 1
     worker.join(15)
     assert sandbox.list_running(run_id) == []
@@ -182,4 +283,4 @@ def test_huge_output_is_bounded_and_keeps_the_summary():
     assert len(out) < sandbox.HEAD_KEEP + 2 * sandbox.TAIL_KEEP
     assert "chars dropped by redtogreen" in out
     assert out.endswith("END\n")
-    assert sandbox.parse_summary(out) == ([], ["tests/test_a.py::test_a"])
+    assert out.startswith(summary)

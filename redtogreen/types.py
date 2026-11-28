@@ -79,6 +79,7 @@ class RunResult:
     duration_s: float
     out_tail: Untrusted
     timed_out: bool
+    result_problem: str = ""  # set when results could not be trusted; failed then lists every requested test
 
 
 VerdictKind = Literal["FLAKY", "REGRESSION", "ENVIRONMENT", "UNKNOWN"]
