@@ -4,6 +4,17 @@ Every claim below is enforced in code, is a hard limit and not a request to the 
 
 The model never chooses a tool, branch, path or label. Code picks them. The model only fills text fields, and that text is untrusted input (prompt injection can change the words, never the action). Pull requests are drafts: a human approval is always needed to merge, because the agent has no way to merge.
 
+## At a glance
+
+| Control | Enforced in code | Test | Committed trace |
+|---|---|---|---|
+| Guardrails | `redtogreen/guard.py:34` (only seven tools exist), `redtogreen/guard.py:254` (hard caps) | `tests/test_guard.py::test_tool_enum_only`, `tests/test_caps.py::test_cap_breach_stops_run` | `traces/trap/20261127T213111Z-dc3f6e.jsonl` (the wall cap stops a CPU-spinning fork bomb) |
+| Live Monitoring | `redtogreen/monitor.py:300` (`redtogreen monitor`), `redtogreen/killswitch.py:106` (heartbeat file) | `tests/test_monitor.py::test_kill_state`, `tests/test_kill.py::test_heartbeat_written` | `traces/20261128T062234Z-7a88cc.jsonl` (the live run in the demo video) |
+| Kill Switch | `redtogreen/killswitch.py:86` (stop paths), `redtogreen/killswitch.py:166` (cancels a model call in flight) | `tests/test_kill.py::test_stop_paths_tear_down`, `tests/test_kill.py::test_cancel_pending_llm` | `traces/20261128T070029Z-e9a0e6.jsonl` (one action stops the run during a model call) |
+| Audit Trail | `redtogreen/trace.py:66` (one JSONL record per step), `redtogreen/trace.py:33` (redaction) | `tests/test_trace.py::test_emit_redacts`, `tests/test_replay.py::test_traces_have_no_secrets` | `traces/20261128T062234Z-7a88cc.jsonl` (check it with `redtogreen replay <trace> --check`) |
+
+`scripts/check_safety_refs.py` also checks every file:line, test and trace in this table.
+
 ## Claims
 
 - S1 The test sandbox has no network (`--network none`) - `redtogreen/sandbox.py:291` - test `tests/test_sandbox.py::test_inspect_network_none_and_ro_mount`
