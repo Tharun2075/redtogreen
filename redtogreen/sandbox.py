@@ -430,7 +430,12 @@ def run_tests(repo: Path, sha: str, tests: list[str], cfg: Config, cancel: Cance
             # Create first, then start: a cancel that lands while `docker run` is still
             # creating kills only the client, and the daemon leaves a 'Created' container.
             argv = _docker_argv(export, name, run_id, image, tests, cfg, volume, xml_name)
-            subprocess.run(argv, capture_output=True, check=True, timeout=60)
+            try:
+                subprocess.run(argv, capture_output=True, check=True, timeout=60, text=True,
+                               errors="replace")
+            except subprocess.CalledProcessError as e:
+                raise RuntimeError(f"docker create failed: {(e.stderr or '')[-500:]}") from e
+            cancel.raise_if_cancelled()  # cancelled during create: finally removes it unstarted
             proc = subprocess.Popen([docker, "start", "-a", name], stdout=subprocess.PIPE,
                                     stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
                                     text=True, errors="replace")
