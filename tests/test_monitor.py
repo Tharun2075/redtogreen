@@ -84,3 +84,79 @@ def test_control_characters_are_escaped():
     out = _clip("ok\x1b]0;owned\x07\x9b2J", 80)
     assert "\x1b" not in out and "\x07" not in out and "\x9b" not in out
     assert "\\x1b" in out
+
+
+def _styles(recs: list[dict]) -> dict[str, str]:
+    """Map each rendered text segment to its style name, for colour checks."""
+    from rich.console import Console
+    from redtogreen.monitor import build
+    console = Console(width=140, color_system="truecolor", force_terminal=True)
+    out: dict[str, str] = {}
+    for seg in console.render(build(recs, now=0)):
+        if seg.text.strip():
+            out[seg.text.strip()] = str(seg.style or "")
+    return out
+
+
+def _style_of(styles: dict[str, str], needle: str) -> str:
+    hits = [st for txt, st in styles.items() if needle in txt]
+    assert hits, f"{needle!r} not rendered"
+    return hits[0]
+
+
+_COLOUR_RECS = [
+    {"run_id": "r1", "step": "budget", "kind": "decided", "detail": "caps armed",
+     "args": {"limits": {"steps": 10, "tokens": 100, "wall": 1000, "cost": 1.0}},
+     "tokens_in": 95},
+    {"step": "classify", "kind": "decided", "detail": "REGRESSION: head failed 12/12, base failed 0 of 12"},
+    {"step": "classify", "kind": "decided", "detail": "FLAKY: head passed 3/3 on rerun"},
+    {"step": "explain", "kind": "decided", "untrusted": True, "detail": "model says ENVIRONMENT"},
+    {"step": "revert", "kind": "decided", "detail": "plan: undo abc (1 file(s), 2 lines)"},
+    {"step": "act", "kind": "decided", "detail": "actions: revert, open_pr, add_label"},
+    {"seq": 1, "tool": "open_pr", "kind": "called", "args": {}},
+    {"seq": 2, "tool": "merge", "kind": "guard_block", "detail": "not allowed"},
+    {"seq": 3, "tool": "add_label", "kind": "called", "args": {}},
+    {"seq": 4, "tool": "comment", "kind": "called", "args": {}},
+    {"seq": 5, "tool": "comment", "kind": "called", "args": {}},
+    {"seq": 6, "tool": "comment", "kind": "called", "args": {}},
+    {"seq": 7, "tool": "comment", "kind": "called", "args": {}},
+]
+
+
+def test_colours_land_on_the_right_rows():
+    done = _COLOUR_RECS + [{"step": "end", "kind": "stopped", "detail": "RESULT done run=r1 pr=PR-1"}]
+    st = _styles(done)
+    assert "green" in _style_of(st, "allowed")
+    assert "red" in _style_of(st, "BLOCKED not allowed")
+    assert "red" in _style_of(st, "REGRESSION")
+    assert "red" in _style_of(st, "failed 12/12")
+    assert "yellow" in _style_of(st, "FLAKY")
+    assert "green" in _style_of(st, "passed 3/3")
+    assert "green" in _style_of(st, "plan: undo abc")
+    assert "green" in _style_of(st, "open_pr, add_label")
+    untrusted = _style_of(st, "[untrusted] model says ENVIRONMENT")
+    assert "dim" in untrusted and "italic" in untrusted and "red" not in untrusted
+    assert "green" in _style_of(st, "wall")     # 0 of 1000 s: under 60%
+    assert "yellow" in _style_of(st, "steps")   # 6 of 10 calls: 60%, under 90%
+    assert "red" in _style_of(st, "tokens")     # 95 of 100 tokens: above 90%
+    assert "green" in _style_of(st, "RESULT done")
+    assert "green" in _style_of(st, "STOPPED")
+
+    killed = _COLOUR_RECS + [{"step": "kill", "kind": "killed", "detail": "reason=operator"},
+                             {"step": "end", "kind": "stopped", "detail": "RESULT killed run=r1"}]
+    st = _styles(killed)
+    assert "red" in _style_of(st, "RESULT killed")
+    assert "bold red" in _style_of(st, "KILLED reason=operator")
+
+
+def test_monitor_renders_without_colour(monkeypatch):
+    from rich.console import Console
+    from redtogreen.monitor import build
+    monkeypatch.setenv("NO_COLOR", "1")
+    import re
+    buf = io.StringIO()
+    console = Console(file=buf, width=140, force_terminal=True, color_system="truecolor")
+    console.print(build(_COLOUR_RECS + [{"kind": "stopped", "detail": "RESULT done run=r1"}], now=0))
+    out = buf.getvalue()
+    assert "RESULT done" in out and "REGRESSION" in out
+    assert not re.search(r"\x1b\[[0-9;]*?(?<![0-9])3[0-8][;m]", out)  # no foreground colour codes

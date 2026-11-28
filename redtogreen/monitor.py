@@ -72,11 +72,46 @@ def _args_summary(args: object) -> str:
     return _clip(", ".join(f"{k}={v}" for k, v in args.items()), 60)
 
 
+# Colours carry meaning only: red = failing/blocked/killed/regression, green = passing/
+# allowed/PR opened/done, yellow = flaky/escalated/warning, dim = untrusted model text.
+RED, GREEN, YELLOW = "bold red", "green", "yellow"
+_COUNT_STYLES = ((r"failed \d+/\d+", RED), (r"passed \d+/\d+|\d+/\d+ green", GREEN))
+_VERDICT_STYLES = {"REGRESSION": RED, "ENVIRONMENT": RED, "FLAKY": YELLOW}
+_STATUS_STYLES = {"done": GREEN, "killed": RED, "escalated": YELLOW}
+
+
 def _text(s: str, untrusted: bool) -> Text:
-    """Build plain Text (never markup); untrusted text is dim and tagged."""
+    """Build plain Text (never markup); untrusted text is dim italic and tagged."""
     if untrusted:
-        return Text("[untrusted] " + s, style="dim")
+        return Text("[untrusted] " + s, style="dim italic")
     return Text(s)
+
+
+def _decision(s: str, untrusted: bool) -> Text:
+    """One Decisions line, styled by what it says; untrusted text is never coloured."""
+    t = _text(s, untrusted)
+    if untrusted:
+        return t
+    verdict = s.split(":", 1)[0]
+    if verdict in _VERDICT_STYLES:
+        t.stylize(_VERDICT_STYLES[verdict], 0, len(verdict))
+    elif s.startswith(("plan:", "proof on ")) or "open_pr" in s:
+        t.stylize(GREEN)
+    elif s.startswith(("refused:", "needs-human")):
+        t.stylize(YELLOW)
+    for pattern, style in _COUNT_STYLES:
+        t.highlight_regex(pattern, style)
+    return t
+
+
+def result_line(recs: list[dict]) -> Text | None:
+    """The final RESULT line, coloured by its status, or None while the run is going."""
+    for r in reversed(recs):
+        detail = str(r.get("detail", ""))
+        if r.get("kind") == "stopped" and detail.startswith("RESULT "):
+            status = detail.split()[1] if len(detail.split()) > 1 else ""
+            return Text(_clip(detail, 200), style=_STATUS_STYLES.get(status, ""))
+    return None
 
 
 def _num(v: object) -> float:
@@ -111,12 +146,14 @@ def kill_state(recs: list[dict]) -> str:
     return state.strip()
 
 
-def _bar(used: float, limit: float | None, label: str) -> str:
+def _bar(used: float, limit: float | None, label: str) -> Text:
+    """A budget bar: green under 60% of the cap, yellow under 90%, red above."""
     if not limit:
-        return f"{label:<7} {used:g}"
+        return Text(f"{label:<7} {used:g}")
     frac = min(used / limit, 1.0)
     filled = int(frac * 20)
-    return f"{label:<7} [{'#' * filled}{'.' * (20 - filled)}] {used:g}/{limit:g}"
+    style = GREEN if frac < 0.6 else YELLOW if frac < 0.9 else RED
+    return Text(f"{label:<7} [{'#' * filled}{'.' * (20 - filled)}] {used:g}/{limit:g}", style=style)
 
 
 def build(recs: list[dict], now: float | None = None) -> RenderableType:
@@ -130,7 +167,15 @@ def build(recs: list[dict], now: float | None = None) -> RenderableType:
         elapsed = max(0.0, ((last if ended and last else now)) - first)
     run_id = _clip(recs[0].get("run_id", "?"), 40) if recs else "waiting for trace"
     step = _clip(recs[-1].get("step", "-"), 30) if recs else "-"
-    header = Text(f"run {run_id} | step {step} | elapsed {elapsed:.0f}s | {kill_state(recs)}")
+    state = kill_state(recs)
+    result = result_line(recs)
+    header = Text(f"run {run_id} | step {step} | elapsed {elapsed:.0f}s | ")
+    if state.startswith("KILLED"):
+        header.append(state, style=RED)
+    elif result is not None and result.style:
+        header.append(state, style=result.style)
+    else:
+        header.append(state)
 
     calls = Table(title="Last 10 tool calls", expand=True)
     for col in ("seq", "tool", "args", "guard"):
@@ -138,7 +183,8 @@ def build(recs: list[dict], now: float | None = None) -> RenderableType:
     rows = [r for r in recs if r.get("kind") in ("called", "guard_block")][-10:]
     for r in rows:
         blocked = r.get("kind") == "guard_block"
-        res = Text("BLOCKED " + _clip(r.get("detail", ""), 40), style="red") if blocked else Text("allowed")
+        res = Text("BLOCKED " + _clip(r.get("detail", ""), 40), style=RED) if blocked \
+            else Text("allowed", style=GREEN)
         calls.add_row(
             _clip(r.get("seq", ""), 8),
             Text(_clip(r.get("tool") or "", 30)),
@@ -147,7 +193,7 @@ def build(recs: list[dict], now: float | None = None) -> RenderableType:
         )
 
     dec = [r for r in recs if r.get("kind") == "decided"][-5:]
-    decisions = Group(*[_text(_clip(r.get("detail", ""), 100), bool(r.get("untrusted"))) for r in dec]) \
+    decisions = Group(*[_decision(_clip(r.get("detail", ""), 100), bool(r.get("untrusted"))) for r in dec]) \
         if dec else Text("(none yet)", style="dim")
 
     limits: dict = {}
@@ -159,12 +205,12 @@ def build(recs: list[dict], now: float | None = None) -> RenderableType:
     steps = sum(1 for r in recs if r.get("kind") == "called")
     tokens = sum(_num(r.get("tokens_in")) + _num(r.get("tokens_out")) for r in recs)
     cost = sum(_num(r.get("cost_usd")) for r in recs)
-    budget = Text("\n".join([
+    budget = Text("\n").join([
         _bar(steps, limits.get("steps"), "steps"),
         _bar(tokens, limits.get("tokens"), "tokens"),
         _bar(round(elapsed), limits.get("wall") or limits.get("wall_s"), "wall"),
         _bar(round(cost, 4), limits.get("cost") or limits.get("cost_usd"), "cost"),
-    ]))
+    ])
 
     return Group(
         Panel(header, title="RedToGreen"),
@@ -172,6 +218,7 @@ def build(recs: list[dict], now: float | None = None) -> RenderableType:
         Panel(decisions, title="Decisions"),
         Panel(budget, title="Budget"),
         Text(cost_line(recs)),
+        *([result] if result is not None else []),
     )
 
 
