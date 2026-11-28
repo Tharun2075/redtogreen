@@ -300,6 +300,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--own", default="tests/trap_own")
     p.add_argument("--runs", type=int, default=3)
     p.add_argument("--report", action="store_true")
+    p.add_argument("--render", action="store_true",
+                   help="rebuild tests/trap-pack/RESULTS.md from saved results and traces; runs nothing")
     p.add_argument("--only", action="append", default=[], metavar="ID",
                    help="run only this case id or glob (repeatable); never with --report")
     run_flags(p)
