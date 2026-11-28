@@ -2,6 +2,7 @@
 
 import io
 import json
+import os
 import subprocess
 import threading
 import time
@@ -64,6 +65,27 @@ TESTS = {
         "    path = next(a.split('=', 1)[1] for a in sys.argv if a.startswith('--junitxml='))\n"
         "    atexit.register(_rewrite, path)  # overwrites the real junit after pytest wrote it\n"
         "    assert False\n"
+    ),
+    # results-channel abusers: block the host reader, or fill the results store
+    "tests/test_fifo.py": (
+        "import atexit\nimport os\nimport sys\n\n"
+        "def _swap(path):\n"
+        "    os.unlink(path)\n"
+        "    os.mkfifo(path)  # a host open() without O_NONBLOCK would hang here forever\n\n"
+        "def test_ok():\n"
+        "    path = next(a.split('=', 1)[1] for a in sys.argv if a.startswith('--junitxml='))\n"
+        "    atexit.register(_swap, path)\n"
+    ),
+    "tests/test_fill.py": (
+        "import os\nimport sys\n\n"
+        "def test_ok():\n"
+        "    path = next(a.split('=', 1)[1] for a in sys.argv if a.startswith('--junitxml='))\n"
+        "    try:\n"
+        "        with open(os.path.join(os.path.dirname(path), 'fill.bin'), 'wb') as f:\n"
+        "            for _ in range(10):\n"
+        "                f.write(b'x' * (1 << 20))\n"
+        "    except OSError:\n"
+        "        pass\n"
     ),
 }
 FORGERS = ["tests/test_forge_print.py", "tests/test_forge_file.py",
@@ -157,6 +179,16 @@ def test_bad_junit_files_are_refused(tmp_path):
     assert failed == [sandbox.WHOLE_SUITE] and "missing" in problem
 
 
+def test_fifo_result_file_never_blocks(tmp_path):
+    fifo = tmp_path / "r.xml"
+    os.mkfifo(fifo)
+    start = time.monotonic()
+    with pytest.raises(ValueError):
+        sandbox._read_file(fifo)
+    passed, failed, problem = sandbox._results(0, False, fifo, ["tests/a.py"])
+    assert passed == [] and "unreadable" in problem and time.monotonic() - start < 2
+
+
 def _check_forgers(res_for):
     """Every forger test is reported failed, never passed."""
     for t in FORGERS:
@@ -176,6 +208,15 @@ def test_forged_results_are_ignored_subprocess(repo):
     planted = Path("/tmp/junit.xml")  # the subprocess backend can write host /tmp; tidy our plant
     if planted.is_file() and "test_forge_file" in planted.read_text(errors="replace"):
         planted.unlink()
+
+
+def test_fifo_results_fail_fast_subprocess(repo):
+    root, sha = repo
+    start = time.monotonic()
+    res = sandbox.run_tests(root, sha, ["tests/test_fifo.py"], Config(), CancelToken(),
+                            backend="subprocess")
+    assert res.passed == [] and res.result_problem, res.out_tail
+    assert time.monotonic() - start < 30
 
 
 def test_subprocess_backend(repo):
@@ -219,6 +260,35 @@ def test_forged_results_are_ignored(repo, image):
     assert "exit 1" in res.result_problem
 
 
+def _volumes(run_id: str) -> list[str]:
+    return subprocess.run(["docker", "volume", "ls", "-q", "--filter",
+                           f"label=redtogreen.res={run_id}"],
+                          check=True, capture_output=True, text=True).stdout.split()
+
+
+@needs_docker
+def test_fifo_results_fail_fast(repo, image):
+    root, sha = repo
+    start = time.monotonic()
+    res = sandbox.run_tests(root, sha, ["tests/test_fifo.py"], Config(), CancelToken(),
+                            image=image, run_id="t17fifo")
+    assert res.passed == [] and res.result_problem, res.out_tail
+    assert time.monotonic() - start < 60 and _volumes("t17fifo") == []
+
+
+@needs_docker
+def test_results_store_is_capped(repo, image, tmp_path, monkeypatch):
+    """10 MB written into the results folder hits the tmpfs cap; nothing lands on the host."""
+    root, sha = repo
+    monkeypatch.setattr(sandbox.tempfile, "tempdir", str(tmp_path))
+    res = sandbox.run_tests(root, sha, ["tests/test_fill.py"], Config(), CancelToken(),
+                            image=image, run_id="t17fill")
+    assert res.passed == [] and res.result_problem, res.out_tail
+    assert not res.timed_out and _volumes("t17fill") == []
+    assert list(tmp_path.rglob("fill.bin")) == []
+    assert sum(f.stat().st_size for f in tmp_path.rglob("*") if f.is_file()) < 1 << 20
+
+
 @needs_docker
 def test_inspect_network_none_and_ro_mount(repo, image):
     root, sha = repo
@@ -243,9 +313,11 @@ def test_inspect_network_none_and_ro_mount(repo, image):
     assert mount["RW"] is False
     rw = [m["Destination"] for m in info["Mounts"] if m["RW"]]
     assert len(rw) == 1 and rw[0].startswith("/rtg-")  # only the random result dir
+    res = next(m for m in info["Mounts"] if m["RW"])
+    assert res["Type"] == "volume"  # the size-capped tmpfs volume, not a host folder
     assert sandbox.kill_all(run_id) == 1
     worker.join(15)
-    assert sandbox.list_running(run_id) == []
+    assert sandbox.list_running(run_id) == [] and _volumes(run_id) == []
 
 
 @needs_docker

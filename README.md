@@ -64,6 +64,7 @@ Check any of them offline, with no key: `redtogreen replay traces/<id>.jsonl --c
 
 ## Known limitations
 - The subprocess backend (`--backend subprocess`) is weaker than Docker; it is used only when asked for by name.
+- The subprocess backend has no write cap on its results folder: test code can fill the host disk until the timeout stops it. Docker caps that folder at 4 MB.
 - Local forge only; GitHub mode is not enabled in this release.
 - Flaky detection is statistical: with 12 reruns there is about a 0.2% chance that a test failing 40% of the time passes all of them.
 - The base commit is rerun only when the head fails every run.
