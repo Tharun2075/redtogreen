@@ -37,8 +37,11 @@ def test_traces_have_no_secrets():
 
 
 def test_committed_run_traces_have_no_secrets():
-    root = Path(__file__).parent.parent / "traces"
-    paths = sorted(root.glob("*.jsonl"))
+    # only the picked runs whitelisted in .gitignore; local runs (even killed ones) stay out
+    repo = Path(__file__).parent.parent
+    picked = [ln[1:] for ln in (repo / ".gitignore").read_text().splitlines()
+              if ln.startswith("!traces/") and ln.endswith(".jsonl")]
+    paths = [repo / name for name in picked]
     assert paths, "traces/ holds no picked runs"
     for path in paths:
         text = path.read_text(encoding="utf-8")
