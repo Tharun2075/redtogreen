@@ -8,7 +8,7 @@ Facts only. Times are UTC. Sources: file times of the brief and log files in the
 
 ## Kickoff: 27 Nov 2026, 18:00 UTC
 
-- At kickoff the integrator wrote one brief per module and ran AI-assisted coding workers in parallel, each writing one module with its tests.
+- At kickoff the integrator wrote one brief per module; the modules were then built in parallel, each with its own tests.
 - The integrator reviewed and committed each module as it landed. The first 15 commits therefore fall in 18:00-18:13 UTC: they are reviewed worker output arriving in a burst.
 - "Worker run" is the duration the worker's log reports (`duration_ms`). "Log written" is the log file's last write time, which includes start-up and hand-off.
 

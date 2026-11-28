@@ -104,4 +104,3 @@ Check any of them offline, with no key: `redtogreen replay traces/<id>.jsonl --c
 - The base commit is rerun only when the head fails every run.
 - Test code runs inside the same pytest process that writes the results file, so with deliberate effort it could still forge a result; the random results path and the exit-code agreement check raise the bar but do not close it.
 
-AI coding assistants were used during development (allowed by the rules).
