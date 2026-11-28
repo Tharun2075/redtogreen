@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -202,8 +203,15 @@ def check_trace(recs: list[dict]) -> list[str]:
     return problems
 
 
+# Run traces are named <run id>.jsonl (agent.new_run_id: 20261128T063059Z-9ba4d5); the watcher's
+# own trace is watch-<run id>.jsonl and is never what `monitor` should open.
+_RUN_TRACE = re.compile(r"\d{8}T\d{6}Z-[0-9a-f]+\.jsonl")
+
+
 def _latest_trace(trace_dir: Path) -> Path | None:
-    files = sorted(trace_dir.glob("*.jsonl"), key=lambda p: p.stat().st_mtime)
+    """The newest run trace in trace_dir (watch-*.jsonl and other files skipped)."""
+    files = sorted((p for p in trace_dir.glob("*.jsonl") if _RUN_TRACE.fullmatch(p.name)),
+                   key=lambda p: p.stat().st_mtime)
     return files[-1] if files else None
 
 

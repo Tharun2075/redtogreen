@@ -1,8 +1,10 @@
 """Tests for the live monitor (T13 latency, T22 cost, markup safety)."""
 
 import io
+import json
 import threading
 import time
+from pathlib import Path
 
 from rich.console import Console
 
@@ -160,3 +162,62 @@ def test_monitor_renders_without_colour(monkeypatch):
     out = buf.getvalue()
     assert "RESULT done" in out and "REGRESSION" in out
     assert not re.search(r"\x1b\[[0-9;]*?(?<![0-9])3[0-8][;m]", out)  # no foreground colour codes
+
+
+KILL_FIXTURE = Path(__file__).parent / "fixtures" / "kill-cancelled-llm.jsonl"
+
+
+def _kill_recs() -> list[dict]:
+    return [json.loads(line) for line in KILL_FIXTURE.read_text().splitlines() if line.strip()]
+
+
+def test_kill_shows_cancelled_call_and_red_result():
+    """A real kill trace: the in-flight model call reads cancelled in red, never allowed."""
+    recs = _kill_recs()
+    text = monitor.render(KILL_FIXTURE, once=True, console=_console())
+    assert "cancelled 2.1s" in text
+    assert "allowed" not in text
+    assert "model call cancelled after 2.1s, not finished (0 tokens billed) reason=stopfile" in text
+    assert text.rstrip().splitlines()[-1].startswith("RESULT killed run=20261128T063059Z-9ba4d5")
+    st = _styles(recs)
+    assert "bold red" in _style_of(st, "cancelled 2.1s")
+    assert "bold red" in _style_of(st, "model call cancelled")
+    assert "bold red" in _style_of(st, "RESULT killed")
+
+
+def test_kill_before_cancel_record_shows_not_finished():
+    """Live, between the killed record and the cancelled record: no green allowed on the open call."""
+    recs = [r for r in _kill_recs() if r["seq"] <= 5]
+    st = _styles(recs)
+    assert "bold red" in _style_of(st, "not finished")
+    assert "bold red" in _style_of(st, "RESULT killed run=20261128T063059Z-9ba4d5 reason=stopfile")
+    assert not any("allowed" in t for t in st)
+
+
+def test_follow_keeps_reading_after_killed_until_result(tmp_path):
+    """The live monitor must not stop at the killed record: the cancelled call and RESULT come after it."""
+    lines = KILL_FIXTURE.read_text().splitlines()
+    path = tmp_path / "20261128T063059Z-9ba4d5.jsonl"
+    path.write_text("\n".join(lines[:5]) + "\n")  # up to and including the killed record
+    con = Console(file=io.StringIO(), width=140, force_terminal=False)
+    out: dict = {}
+    th = threading.Thread(target=lambda: out.setdefault("text", monitor.render(path, follow=True, console=con)))
+    th.start()
+    time.sleep(0.8)
+    with open(path, "a") as fh:
+        fh.write("\n".join(lines[5:]) + "\n")
+    th.join(timeout=4)
+    assert not th.is_alive()
+    assert "cancelled 2.1s" in out["text"]
+    assert "RESULT killed" in out["text"]
+
+
+def test_latest_trace_skips_watch_traces(tmp_path):
+    from redtogreen.cli import _latest_trace
+    run = tmp_path / "20261128T063059Z-9ba4d5.jsonl"
+    run.write_text("{}\n")
+    time.sleep(0.02)
+    (tmp_path / "watch-20261128T063100Z-abcdef.jsonl").write_text("{}\n")
+    (tmp_path / "notes.jsonl").write_text("{}\n")
+    assert _latest_trace(tmp_path) == run
+    assert _latest_trace(tmp_path / "empty") is None

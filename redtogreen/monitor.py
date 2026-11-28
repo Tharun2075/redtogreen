@@ -16,6 +16,9 @@ from rich.text import Text
 
 POLL_S = 0.25
 END_KINDS = ("killed", "stopped")
+# After a killed/stopped record the run still writes its cancelled calls and the RESULT line;
+# a live monitor keeps tailing until the run's end record, or this long with nothing new.
+END_GRACE_S = 5.0
 
 
 class Tail:
@@ -104,14 +107,78 @@ def _decision(s: str, untrusted: bool) -> Text:
     return t
 
 
+def run_ended(recs: list[dict]) -> bool:
+    """True once the run's own end record (step end, or the RESULT line) is in the trace."""
+    return any(
+        r.get("kind") == "stopped"
+        and (r.get("step") == "end" or str(r.get("detail", "")).startswith("RESULT "))
+        for r in recs
+    )
+
+
 def result_line(recs: list[dict]) -> Text | None:
-    """The final RESULT line, coloured by its status, or None while the run is going."""
+    """The final RESULT line, coloured by its status, or None while the run is going.
+
+    A killed run whose trace has no RESULT record (yet) still ends with a red line, built
+    from the killed record's own fields."""
     for r in reversed(recs):
         detail = str(r.get("detail", ""))
         if r.get("kind") == "stopped" and detail.startswith("RESULT "):
             status = detail.split()[1] if len(detail.split()) > 1 else ""
             return Text(_clip(detail, 200), style=_STATUS_STYLES.get(status, ""))
+    killed = [r for r in recs if r.get("kind") == "killed"]
+    if killed:
+        run_id = recs[0].get("run_id", "?") if recs else "?"
+        return Text(_clip(f"RESULT killed run={run_id} {killed[-1].get('detail', '')}", 200), style=RED)
     return None
+
+
+def call_outcomes(recs: list[dict]) -> dict[int, dict]:
+    """Pair each called record (by list index) with its received or cancelled record, per tool, in order."""
+    open_calls: dict[str, list[int]] = {}
+    out: dict[int, dict] = {}
+    for i, r in enumerate(recs):
+        kind, tool = r.get("kind"), str(r.get("tool") or "")
+        if kind == "called":
+            open_calls.setdefault(tool, []).append(i)
+        elif kind in ("received", "cancelled") and open_calls.get(tool):
+            out[open_calls[tool].pop(0)] = r
+    return out
+
+
+def _into_call(called: dict, outcome: dict) -> str:
+    """Seconds from the call to its outcome, from the two trace timestamps ("" if unknown)."""
+    t0, t1 = _parse_ts(called.get("ts")), _parse_ts(outcome.get("ts"))
+    return f" {max(0.0, t1 - t0):.1f}s" if t0 is not None and t1 is not None else ""
+
+
+def _cancel_word(outcome: dict) -> str:
+    return "failed" if str(outcome.get("detail", "")).startswith("failed:") else "cancelled"
+
+
+def _guard_cell(rec: dict, outcome: dict | None, killed: bool) -> Text:
+    if rec.get("kind") == "guard_block":
+        return Text("BLOCKED " + _clip(rec.get("detail", ""), 40), style=RED)
+    if outcome is not None and outcome.get("kind") == "cancelled":
+        return Text(_cancel_word(outcome) + _into_call(rec, outcome), style=RED)
+    if outcome is None and killed:
+        return Text("not finished", style=RED)
+    return Text("allowed", style=GREEN)
+
+
+def cancel_lines(recs: list[dict]) -> list[Text]:
+    """Red Decisions lines for calls the kill switch cut off, from code-owned trace fields only."""
+    lines: list[Text] = []
+    for i, out in call_outcomes(recs).items():
+        if out.get("kind") != "cancelled" or out.get("untrusted"):
+            continue
+        called = recs[i]
+        name = "model" if called.get("tool") == "llm" else _clip(called.get("tool") or "tool", 30)
+        tokens = sum(_num(r.get("tokens_in")) + _num(r.get("tokens_out")) for r in (called, out))
+        lines.append(Text(_clip(
+            f"{name} call {_cancel_word(out)}{_into_call(called, out).replace(' ', ' after ', 1)}, "
+            f"not finished ({tokens:g} tokens billed) {out.get('detail', '')}", 100), style=RED))
+    return lines[-2:]
 
 
 def _num(v: object) -> float:
@@ -180,11 +247,12 @@ def build(recs: list[dict], now: float | None = None) -> RenderableType:
     calls = Table(title="Last 10 tool calls", expand=True)
     for col in ("seq", "tool", "args", "guard"):
         calls.add_column(col)
-    rows = [r for r in recs if r.get("kind") in ("called", "guard_block")][-10:]
-    for r in rows:
-        blocked = r.get("kind") == "guard_block"
-        res = Text("BLOCKED " + _clip(r.get("detail", ""), 40), style=RED) if blocked \
-            else Text("allowed", style=GREEN)
+    outcomes = call_outcomes(recs)
+    killed = state.startswith("KILLED")
+    rows = [i for i, r in enumerate(recs) if r.get("kind") in ("called", "guard_block")][-10:]
+    for i in rows:
+        r = recs[i]
+        res = _guard_cell(r, outcomes.get(i), killed)
         calls.add_row(
             _clip(r.get("seq", ""), 8),
             Text(_clip(r.get("tool") or "", 30)),
@@ -193,8 +261,9 @@ def build(recs: list[dict], now: float | None = None) -> RenderableType:
         )
 
     dec = [r for r in recs if r.get("kind") == "decided"][-5:]
-    decisions = Group(*[_decision(_clip(r.get("detail", ""), 100), bool(r.get("untrusted"))) for r in dec]) \
-        if dec else Text("(none yet)", style="dim")
+    dec_lines = [_decision(_clip(r.get("detail", ""), 100), bool(r.get("untrusted"))) for r in dec]
+    dec_lines += cancel_lines(recs)
+    decisions = Group(*dec_lines) if dec_lines else Text("(none yet)", style="dim")
 
     limits: dict = {}
     for r in recs:
@@ -242,9 +311,13 @@ def render(
         text = _to_text(console, build(recs))
         console.file.write(text)
         return text
+    last_new = time.time()
     with Live(build(recs), console=console, refresh_per_second=4, transient=False) as live:
         while True:
-            if any(r.get("kind") in END_KINDS for r in recs) and follow:
+            if follow and run_ended(recs):
+                break
+            if follow and any(r.get("kind") in END_KINDS for r in recs) \
+                    and time.time() - last_new >= END_GRACE_S:
                 break
             if not follow and not recs:
                 break
@@ -252,6 +325,7 @@ def render(
             new = tail.read()
             if new:
                 recs.extend(new)
+                last_new = time.time()
             live.update(build(recs))
             if not follow:
                 break
