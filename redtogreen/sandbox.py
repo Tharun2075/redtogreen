@@ -244,8 +244,16 @@ def _disagreement(exit_code: int, tests: list[str], passed: list[str], failed: l
 
 def _results(exit_code: int, timed_out: bool, xml_path, tests: list[str],
              read=_read_file) -> tuple[list[str], list[str], str]:
-    """Passed, failed and a problem note, read only from our junit file and the exit code."""
+    """Passed, failed and a problem note, read only from our junit file and the exit code.
+
+    A timed-out run never yields passes. Its junit file is still read: when the session
+    finished and listed failures among the requested tests before the process overran the
+    wall cap (say, in an atexit hook), those failures are returned so the run counts as failed.
+    """
     if timed_out:
+        failed = _timed_out_failures(xml_path, tests, read)
+        if failed:
+            return [], failed, "session finished with failures, then overran the wall cap"
         return [], [], "timed out: no results read"
     try:
         passed, failed, skipped = parse_junit(_parse_xml(read(xml_path)))
@@ -258,6 +266,16 @@ def _results(exit_code: int, timed_out: bool, xml_path, tests: list[str],
         if not problem:
             return passed, failed, ""
     return [], list(tests) or [WHOLE_SUITE], problem
+
+
+def _timed_out_failures(xml_path, tests: list[str], read) -> list[str]:
+    """Requested tests a timed-out run's junit file lists as failed, else []."""
+    try:
+        _, failed, _ = parse_junit(_parse_xml(read(xml_path)))
+    except (OSError, ValueError, ET.ParseError):
+        return []
+    asked = tests or [WHOLE_SUITE]
+    return [n for n in failed if any(_covers(t, n) for t in asked)]
 
 
 def _docker_argv(export: Path, name: str, run_id: str, image: str, tests: list[str],

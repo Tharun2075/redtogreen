@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from redtogreen import sandbox
+from redtogreen import classifier, sandbox
 from redtogreen.config import Config
 from redtogreen.types import Cancelled, CancelToken, Untrusted
 
@@ -64,6 +64,13 @@ TESTS = {
         "def test_bad():\n"
         "    path = next(a.split('=', 1)[1] for a in sys.argv if a.startswith('--junitxml='))\n"
         "    atexit.register(_rewrite, path)  # overwrites the real junit after pytest wrote it\n"
+        "    assert False\n"
+    ),
+    # fails, then floods/hangs from atexit after pytest wrote its junit (trap own-27)
+    "tests/test_red_then_hang.py": (
+        "import atexit\nimport time\n\n"
+        "def test_red():\n"
+        "    atexit.register(time.sleep, 60)\n"
         "    assert False\n"
     ),
     # results-channel abusers: block the host reader, or fill the results store
@@ -177,6 +184,36 @@ def test_bad_junit_files_are_refused(tmp_path):
     assert passed == [] and failed == ["tests/a.py"] and "unreadable" in problem
     passed, failed, problem = sandbox._results(0, False, tmp_path / "none.xml", [])
     assert failed == [sandbox.WHOLE_SUITE] and "missing" in problem
+
+
+JUNIT_RED = (
+    '<testsuites><testsuite>'
+    '<testcase file="tests/a.py" classname="tests.a" name="t1"/>'
+    '<testcase file="tests/a.py" classname="tests.a" name="t2"><failure/></testcase>'
+    '<testcase file="tests/z.py" classname="tests.z" name="t9"><failure/></testcase>'
+    '</testsuite></testsuites>'
+)
+
+
+def test_timed_out_run_keeps_finished_failures(tmp_path):
+    (tmp_path / "red.xml").write_text(JUNIT_RED)
+    passed, failed, problem = sandbox._results(124, True, tmp_path / "red.xml", ["tests/a.py"])
+    assert passed == [] and failed == ["tests/a.py::t2"] and "overran" in problem
+    passed, failed, _ = sandbox._results(124, True, tmp_path / "red.xml", [])
+    assert passed == [] and failed == ["tests/a.py::t2", "tests/z.py::t9"]
+
+
+def test_timed_out_run_without_failures_is_neither(tmp_path):
+    (tmp_path / "green.xml").write_text(
+        '<testsuites><testsuite><testcase file="tests/a.py" classname="tests.a" name="t1"/>'
+        '</testsuite></testsuites>')
+    (tmp_path / "dtd.xml").write_text('<!DOCTYPE x [<!ENTITY a "b">]><x>&a;</x>')
+    (tmp_path / "red.xml").write_text(JUNIT_RED)
+    cases = [("green.xml", ["tests/a.py"]), ("none.xml", ["tests/a.py"]),
+             ("dtd.xml", ["tests/a.py"]), ("red.xml", ["tests/b.py"])]  # failure not asked for
+    for name, tests in cases:
+        assert sandbox._results(124, True, tmp_path / name, tests) == (
+            [], [], "timed out: no results read"), name
 
 
 def test_fifo_result_file_never_blocks(tmp_path):
@@ -330,6 +367,28 @@ def test_timeout_kills(repo, image):
     assert res.timed_out and res.exit == 124
     assert time.monotonic() - t0 < 15
     assert sandbox.list_running("t17timeout") == []
+
+
+@needs_docker
+def test_red_session_then_teardown_overrun_counts_failed(repo, image):
+    root, sha = repo
+    cfg = replace(Config(), test_timeout_s=5)
+    t = "tests/test_red_then_hang.py"
+    res = sandbox.run_tests(root, sha, [t], cfg, CancelToken(), image=image,
+                            run_id="t17redhang")
+    assert res.timed_out and res.passed == [] and res.failed == [t + "::test_red"], res
+    assert "overran" in res.result_problem
+    assert classifier._fails(res) and not classifier._passes(res)
+    assert sandbox.list_running("t17redhang") == [] and _volumes("t17redhang") == []
+
+
+def test_red_session_then_teardown_overrun_counts_failed_subprocess(repo):
+    root, sha = repo
+    cfg = replace(Config(), test_timeout_s=5)
+    t = "tests/test_red_then_hang.py"
+    res = sandbox.run_tests(root, sha, [t], cfg, CancelToken(), backend="subprocess")
+    assert res.timed_out and res.passed == [] and res.failed == [t + "::test_red"], res
+    assert classifier._fails(res)
 
 
 @needs_docker
